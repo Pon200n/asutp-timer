@@ -1,6 +1,5 @@
 package com.asutp.timer;
 
-import android.os.Build;
 import android.os.Bundle;
 
 import com.getcapacitor.BridgeActivity;
@@ -29,18 +28,18 @@ public class MainActivity extends BridgeActivity {
             android.util.Log.w("AsutpMain", "кэш WebView: " + e.getMessage());
         }
 
-        // Приложение должно уметь выйти поверх экрана блокировки:
-        // его открывает полноэкранное намерение из тревоги.
-        // На MIUI дополнительно требуется разрешение
-        // «Отображение поверх других приложений» (SYSTEM_ALERT_WINDOW),
-        // его выдаёт пользователь в настройках приложения.
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                setShowWhenLocked(true);
-                setTurnScreenOn(true);
-            }
-        } catch (Exception e) {
-            // не критично: без этого просто не включится экран
-        }
+        // ВАЖНО: здесь НЕТ setShowWhenLocked/setTurnScreenOn.
+        //
+        // Раньше MainActivity была и окном тревоги, и обычным приложением —
+        // поэтому ей нужны были эти флаги, чтобы выйти над замком. Сейчас над
+        // замком показывает отдельное нативное окно тревоги (AsutpAlarmActivity
+        // со своими showWhenLocked/turnScreenOn), а MainActivity — это просто
+        // приложение.
+        //
+        // С этими флагами она при ЛЮБОМ запуске разжигала экран и выходила
+        // поверх замка, то есть приложение могло выскочить само. На
+        // разблокированном телефоне полноэкранное намерение отдаёт решение
+        // системе: приложение не выходит на передний план, а показывается
+        // уведомление в шторке (как у настоящего будильника).
     }
 }

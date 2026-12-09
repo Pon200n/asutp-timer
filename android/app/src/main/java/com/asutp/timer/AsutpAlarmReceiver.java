@@ -355,14 +355,28 @@ public class AsutpAlarmReceiver extends BroadcastReceiver {
     }
 
     /**
+    /**
      * Открыть окно тревоги напрямую (без полноэкранного намерения).
      *
-     * Работает при любой важности уведомлений. Если телефон разблокирован —
-     * окно само перенаправит в приложение (см. forwardToApp в AsutpAlarmActivity),
-     * так что лишнего окна пользователь не увидит.
+     * Нужен как запасной путь для ЗАБЛОКИРОВАННОГО экрана: полноэкранное
+     * намерение система выполняет только при важности канала уведомлений HIGH,
+     * а если важность понижена (в MIUI — «Важность уведомлений»), канал
+     * рождается с LOW и окно над замком не появляется: только звук.
+     *
+     * На РАЗБЛОКИРОВАННОМ экране прямой запуск НЕ делаем. Там полноэкранное
+     * намерение отрабатывает штатно — система сама решает, исходя из состояния
+     * экрана: на активном экране это уведомление с всплывающей плашкой,
+     * приложение на передний план НЕ выходит (так ведут себя настоящие
+     * будильники). Прямой запуск здесь ломал поведение: приложение вылезало
+     * поверх браузера, а MainActivity с CLEAR_TOP пересоздавалась — и
+     * загруженная страница теряла набранный текст.
      */
     private static void launchAlarmWindow(Context ctx, int id, String payload) {
         try {
+            if (!AsutpAlarmPlugin.isScreenLocked(ctx)) {
+                // Разблокирован — отдаём решение системе (уведомление в шторке).
+                return;
+            }
             Intent i = new Intent(ctx, AsutpAlarmActivity.class);
             i.setAction(Intent.ACTION_MAIN);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
@@ -370,7 +384,7 @@ public class AsutpAlarmReceiver extends BroadcastReceiver {
                     | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             i.putExtra(EXTRA_PAYLOAD, payload);
             ctx.startActivity(i);
-            Log.i(TAG, "окно тревоги запущено напрямую, id=" + id);
+            Log.i(TAG, "окно тревоги запущено напрямую (экран заблокирован), id=" + id);
         } catch (Throwable t) {
             Log.e(TAG, "прямой запуск окна тревоги не удался: " + t.getMessage());
         }

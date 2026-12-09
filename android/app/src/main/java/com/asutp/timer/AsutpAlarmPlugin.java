@@ -2,6 +2,7 @@ package com.asutp.timer;
 
 import android.app.Activity;
 import android.app.AlarmManager;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -18,6 +19,7 @@ import android.media.AudioAttributes;
 import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.Log;
@@ -103,6 +105,29 @@ public class AsutpAlarmPlugin extends Plugin {
             Log.w(TAG, "DE-хранилище недоступно, берём обычное: " + t.getMessage());
         }
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    /**
+     * Заблокирован ли экран (замок или погашен).
+     *
+     * Проверять надо именно экран, а не «разблокирован ли пользователь»:
+     * после перезагрузки MIUI считает пользователя разблокированным (сессия
+     * жива), пока экран заблокирован.
+     *
+     * Общий помощник — им пользуются и ресивер (решает, показывать ли окно
+     * тревоги над замком), и окно тревоги (переходить ли в приложение).
+     */
+    static boolean isScreenLocked(Context ctx) {
+        try {
+            KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+            if (km != null && km.isKeyguardLocked()) return true;
+        } catch (Throwable t) { }
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            return pm != null && !pm.isInteractive();
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** Номер текущей загрузки телефона (растёт при каждом ребуте). */
@@ -849,8 +874,7 @@ public class AsutpAlarmPlugin extends Plugin {
             Intent i = new Intent(ctx, AsutpAlarmActivity.class);
             i.setAction(Intent.ACTION_MAIN);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             i.putExtra(AsutpAlarmReceiver.EXTRA_PAYLOAD, payload);
             // Показать поверх всего, даже если телефон разблокирован —
             // иначе окно сразу перенаправит в приложение.

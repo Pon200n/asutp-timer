@@ -88,9 +88,14 @@ public class AsutpLiveService extends Service {
 
         // Тап по строке Live-Bar открывает приложение. Без contentIntent
         // уведомление «некликабельно» — тап ничего не делал.
+        //
+        // Только NEW_TASK | SINGLE_TOP, без CLEAR_TOP: у MainActivity
+        // launchMode="singleTask", а CLEAR_TOP приводит к пересозданию
+        // Activity — BridgeActivity заново грузит WebView, и страница
+        // перезагружается вместе с набранным текстом.
         try {
             Intent open = new Intent(this, MainActivity.class);
-            open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             PendingIntent pi = PendingIntent.getActivity(this, 0, open,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             b.setContentIntent(pi);

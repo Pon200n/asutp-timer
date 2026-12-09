@@ -1,7 +1,6 @@
 package com.asutp.timer;
 
 import android.app.Activity;
-import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -15,7 +14,6 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.PowerManager;
 import android.os.UserManager;
 import android.util.Log;
 import android.util.TypedValue;
@@ -621,9 +619,15 @@ public class AsutpAlarmActivity extends Activity {
         try {
             Intent app = new Intent(this, MainActivity.class);
             app.setAction(Intent.ACTION_MAIN);
+            // Только NEW_TASK | SINGLE_TOP — без CLEAR_TOP.
+            //
+            // CLEAR_TOP вместе с launchMode="singleTask" у MainActivity приводит
+            // к ПЕРЕСОЗДАНИЮ Activity, а BridgeActivity при пересоздании
+            // заново грузит WebView: страница перезагружается, и набранный
+            // текст пропадает. SINGLE_TOP при живой Activity даёт onNewIntent
+            // без пересоздания — WebView остаётся живым.
             app.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             String payload = getIntent() == null ? null
                     : getIntent().getStringExtra(AsutpAlarmReceiver.EXTRA_PAYLOAD);
             if (payload != null) app.putExtra(AsutpAlarmReceiver.EXTRA_PAYLOAD, payload);
@@ -650,16 +654,7 @@ public class AsutpAlarmActivity extends Activity {
 
     /** Заблокирован ли экран (замок или погашен). */
     private boolean isScreenLocked() {
-        try {
-            KeyguardManager km = (KeyguardManager) getSystemService(KeyguardManager.class);
-            if (km != null && km.isKeyguardLocked()) return true;
-        } catch (Throwable t) { }
-        try {
-            PowerManager pm = (PowerManager) getSystemService(PowerManager.class);
-            return pm != null && !pm.isInteractive();
-        } catch (Throwable t) {
-            return false;
-        }
+        return AsutpAlarmPlugin.isScreenLocked(this);
     }
 
     /** Подтверждение тревоги: тот же broadcast, что у кнопки «ПРИНЯТО». */

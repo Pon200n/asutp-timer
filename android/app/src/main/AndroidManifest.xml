@@ -9,12 +9,14 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
+        <!-- Обычное приложение. showWhenLocked/turnScreenOn здесь НЕ нужны:
+             над замком показывает отдельное нативное окно тревоги
+             (AsutpAlarmActivity ниже). С этими флагами приложение при любом
+             запуске разжигало экран и выходило поверх замка само. -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"
             android:screenOrientation="portrait"
-            android:showWhenLocked="true"
-            android:turnScreenOn="true"
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
