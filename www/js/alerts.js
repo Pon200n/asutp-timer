@@ -290,6 +290,12 @@ App.Alerts = {
   // Резервный путь: системное уведомление могло не дойти (запрет уведомлений,
   // сбой плагина) — тогда показываем тревогу сами, но не раньше чем через 4 с,
   // чтобы успеть прийти уведомлению.
+  //
+  // Звук здесь НЕ запускается: будильник уже сработал, нативная часть уже
+  // произнесла фразу и включила зуммер. Раньше в этом пути флаг spokenNatively
+  // не стоял, и веб-часть поднимала СВОЙ писк поверх нативного — два звука
+  // одновременно. А её цикл (каждые 3.5 с) гасился только через acknowledge(),
+  // до которого при снятии нативного окна могло не дойти.
   armFallback: function (ev, idx, nowMs) {
     const self = this;
     const alerts = this.buildAlerts(ev, idx, App.Shift.events);
@@ -299,6 +305,7 @@ App.Alerts = {
         const a = alerts[i];
         if (self.handled[a.id]) continue;
         self.handled[a.id] = true;
+        a.spokenNatively = true;
         self.enqueue(a);
       }
     }, 4000);
@@ -310,9 +317,6 @@ App.Alerts = {
   onNativeAlarm: function (data) {
     if (!data) return;
     const extra = data.extra || {};
-    // ВРЕМЕННО: какие флаги режима дошли до нативной части
-    console.log('[Alerts] тревога: persistent=' + (data.persistent === undefined ? 'нет' : data.persistent)
-      + ' swipeAck=' + (data.swipeAck === undefined ? 'нет' : data.swipeAck));
     const id = (extra.alertId !== undefined && extra.alertId !== null) ? extra.alertId : data.id;
     if (id === undefined || id === null) return;
     if (this.handled[id]) return;              // уже показали или уже подтвердили
@@ -330,19 +334,25 @@ App.Alerts = {
     });
   },
 
-  // Нажата кнопка «ПРИНЯТО / ДАЛЕЕ» на уведомлении (экран блокировки или шторка).
+  // Нажата кнопка «ПРИНЯТО / ДАЛЕЕ» на уведомлении (экран блокировки или шторка)
+  // либо свайп в нативном окне тревоги.
   onNativeAction: function (data) {
     if (!data) return;
     const extra = data.extra || {};
     const id = (extra.alertId !== undefined && extra.alertId !== null) ? extra.alertId : data.id;
-    console.log('[Alerts] подтверждение от нативной части id=' + id
-      + ' показываем=' + this.isShowing + ' текущая=' + (this.currentAlert ? this.currentAlert.id : 'нет'));
     if (id !== undefined && id !== null) this.handled[id] = true;
 
+    // Нативная часть уже погасила зуммер и голос — значит, тревога
+    // подтверждена, и веб-оверлей надо закрыть в любом случае.
+    //
+    // Раньше здесь сверялось currentAlert.id === id, и из-за этого тревога
+    // «залипала»: нативное окно показывает ПОСЛЕДНЮЮ тревогу пары
+    // (Activity singleTask, onNewIntent заменяет содержимое), а веб-оверлей —
+    // ПЕРВУЮ (события alarmFired идут по порядку). Id не совпадали, и
+    // acknowledge() не вызывался: оверлей висел, а его звуковой цикл
+    // продолжал пищать каждые 3.5 с.
     if (this.isShowing && this.currentAlert) {
-      if (id === undefined || id === null || this.currentAlert.id === id) {
-        this.acknowledge();
-      }
+      this.acknowledge();
     }
   },
 
@@ -364,8 +374,6 @@ App.Alerts = {
   },
 
   showOverlay: function (a) {
-    console.log('[Alerts] показ тревоги id=' + a.id + ' spokenNatively=' + !!a.spokenNatively
-      + ' очередь=' + this.queue.length);
     const ov = document.getElementById('alarmOverlay');
     if (!ov) return;
     const badge = document.getElementById('alarmBadge');
@@ -400,8 +408,6 @@ App.Alerts = {
   },
 
   acknowledge: function () {
-    console.log('[Alerts] подтверждение, осталось в очереди: ' + this.queue.length
-      + ' циклЗвука=' + !!this.alarmLoopTimer);
     if (this.alarmLoopTimer) {
       clearInterval(this.alarmLoopTimer);
       this.alarmLoopTimer = null;

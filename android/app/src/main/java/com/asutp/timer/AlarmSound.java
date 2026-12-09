@@ -30,14 +30,48 @@ public class AlarmSound {
      */
     private static boolean suppressed = false;
 
+    /**
+     * id тревоги, для которой установлен запрет.
+     *
+     * Запрет раньше был просто флагом, и это давало дефект: приходит ПАРА
+     * тревог («конец операции» + «начало следующей»), и если подтверждение
+     * приходило между ними, вторая тревога сбрасывала запрет своим reset() —
+     * и зуммер снова включался (через голос или через 7-секундную страховку),
+     * то есть звук возвращался уже после подтверждения.
+     *
+     * Теперь запрет помнит id: сбросить его может только тревога с ДРУГИМ id.
+     */
+    private static int suppressedId = -1;
+
     /** Запретить запуск зуммера (тревога подтверждена). */
     public static synchronized void suppress() {
-        suppressed = true;
+        suppress(-1);
     }
 
-    /** Сбросить запрет — пришла новая тревога. */
-    public static synchronized void reset() {
+    /** Запретить запуск зуммера для конкретной тревоги. */
+    public static synchronized void suppress(int alertId) {
+        suppressed = true;
+        suppressedId = alertId;
+    }
+
+    /**
+     * Сбросить запрет — пришла новая тревога.
+     *
+     * @param alertId id пришедшей тревоги: запрет снимается, только если это
+     *               ДРУГАЯ тревога, а не та, что уже подтверждена.
+     */
+    public static synchronized void reset(int alertId) {
+        if (suppressed && suppressedId >= 0 && suppressedId == alertId) {
+            // Это та же тревога, которую уже подтвердили — запрет остаётся.
+            return;
+        }
         suppressed = false;
+        suppressedId = -1;
+    }
+
+    /** Сбросить запрет без id (прежнее поведение). */
+    public static synchronized void reset() {
+        reset(-1);
     }
 
     /** Запустить бесконечный цикл зуммера и вибрации (до подтверждения). */
