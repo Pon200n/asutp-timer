@@ -109,6 +109,134 @@ check('«ЗАКОНЧИЛАСЬ» ровно 3 раза (операции 1, 2, 
 check('в текстах нет «(часть N)»', !shift.some(a => /\(часть\s*\d+\)/.test(a.text)),
   shift.filter(a => /\(часть\s*\d+\)/.test(a.text)).map(a => a.text).join(' / '));
 
+// ---------- ОДНА ТРЕВОГА НА ГРАНИЦЕ ОПЕРАЦИЙ ----------
+// Раньше на стыке операций было ДВА оповещения с ОДНИМ временем срабатывания:
+// они приходили за ~70 мс друг за другом, вторая фраза обрывала первую
+// (TextToSpeech QUEUE_FLUSH), а нативное окно (singleTask) показывало вторую
+// тревогу, а веб-оверлей — первую. Из-за этого подтверждения не совпадали.
+console.log('\n=== ПРОВЕРКИ ГРАНИЦЫ ОПЕРАЦИЙ ===');
+
+const setDelays = (blockDelaySec, resumeDelaySec) => {
+  App.State.settings.blockDelaySec = blockDelaySec;
+  App.State.settings.resumeDelaySec = resumeDelaySec;
+};
+
+setDelays(0, 0);
+const shift0 = App.Alerts.buildShiftAlerts(events, startMs);
+const perEvent0 = [];
+events.forEach((ev, i) => {
+  App.Alerts.buildAlerts(ev, i, events).forEach(a => perEvent0.push(a));
+});
+
+check('на каждое событие — не больше одной тревоги',
+  events.every((ev, i) => App.Alerts.buildAlerts(ev, i, events).length <= 1),
+  events.map((ev, i) => App.Alerts.buildAlerts(ev, i, events).length).join(','));
+
+// Старт смены (id 1) в по-событийной выборке отсутствует — сравниваем без него
+const shift0Ids = shift0.filter(a => a.id !== 1).map(a => a.id).sort();
+const perEvent0Ids = perEvent0.map(a => a.id).sort();
+check('id тревог смены == id тревог по событиям',
+  JSON.stringify(shift0Ids) === JSON.stringify(perEvent0Ids),
+  'смена:[' + shift0Ids + '] события:[' + perEvent0Ids + ']');
+
+const boundaries0 = shift0.filter(a => a.text.indexOf('ЗАКОНЧИЛАСЬ. НУЖНО НАЧАТЬ:') !== -1);
+check('границы операций объединены в одно оповещение',
+  boundaries0.length === 2,
+  boundaries0.map(a => a.id + ': ' + a.text).join(' / '));
+
+check('в одной тревоге «НУЖНО НАЧАТЬ» не больше одного раза',
+  shift0.every(a => (a.text.match(/НУЖНО НАЧАТЬ/g) || []).length <= 1));
+
+check('нет отдельной тревоги «ВНИМАНИЕ // НАЧАЛО»',
+  !shift0.some(a => a.title === 'ВНИМАНИЕ // НАЧАЛО'));
+
+check('у объединённой тревоги есть фраза для голоса',
+  boundaries0.every(a => a.voice && a.voice.indexOf(a.text) !== -1),
+  boundaries0.map(a => a.voice).join(' / '));
+
+// Задержка на границе БЛОКОВ: цепочка из двух блоков.
+const twoBlocks = [
+  { instanceId: 'b1', name: 'Блок 1', steps: [{ min: 20, label: 'Оп1' }, { min: 10, label: 'Оп2' }] },
+  { instanceId: 'b2', name: 'Блок 2', steps: [{ min: 15, label: 'Оп3' }] }
+];
+const events2 = App.Scheduler.calculate(twoBlocks, startMs, startMs);
+
+setDelays(0, 0);
+const shift2a = App.Alerts.buildShiftAlerts(events2, startMs);
+const insideBlock = shift2a.filter(a => a.text.indexOf('ЗАКОНЧИЛАСЬ. НУЖНО НАЧАТЬ: Оп2') !== -1);
+const atBlockBorder = shift2a.filter(a => a.text.indexOf('ЗАКОНЧИЛАСЬ. НУЖНО НАЧАТЬ: Оп3') !== -1);
+check('внутри блока — одна объединённая тревога', insideBlock.length === 1,
+  insideBlock.map(a => a.text).join(' / '));
+check('на границе блоков — одна объединённая тревога', atBlockBorder.length === 1,
+  atBlockBorder.map(a => a.text).join(' / '));
+
+setDelays(15, 0);
+const shift2b = App.Alerts.buildShiftAlerts(events2, startMs);
+const splitInside = shift2b.filter(a => a.text.indexOf('НУЖНО НАЧАТЬ: Оп2') !== -1);
+const splitBorder = shift2b.filter(a => a.text.indexOf('НУЖНО НАЧАТЬ: Оп3') !== -1);
+check('задержка не действует внутри блока', splitInside.length === 1,
+  splitInside.map(a => a.text).join(' / '));
+check('задержка на границе блоков разделяет тревогу надвое', splitBorder.length === 1,
+  splitBorder.map(a => a.text).join(' / '));
+const delayed = splitBorder[0];
+const fact = shift2b.find(a => a.text.indexOf('Оп2 ЗАКОНЧИЛАСЬ') === 0);
+check('«начать следующий блок» позже «операция закончилась»',
+  !!(delayed && fact) && delayed.atMs > fact.atMs,
+  delayed && fact ? (delayed.atMs - fact.atMs) + ' мс' : 'нет');
+check('задержка ровно 15 секунд',
+  !!(delayed && fact) && (delayed.atMs - fact.atMs) === 15000,
+  delayed && fact ? (delayed.atMs - fact.atMs) + ' мс' : 'нет');
+
+setDelays(0, 0);
+
+// ---------- ПОДТВЕРЖДЕНИЕ: одно подтверждение снимает всё сработавшее ----------
+console.log('\n=== ПРОВЕРКИ ОЧЕРЕДИ ===');
+
+const freshQueue = () => {
+  App.Alerts.queue = [];
+  App.Alerts.currentAlert = null;
+  App.Alerts.isShowing = false;
+  App.Alerts.handled = {};
+};
+
+freshQueue();
+App.Alerts.enqueue({ id: 41, title: 'ВНИМАНИЕ', text: 'A', kind: 'op_finish', mode: 'op' });
+App.Alerts.enqueue({ id: 51, title: 'ВНИМАНИЕ', text: 'B', kind: 'op_finish', mode: 'op' });
+App.Alerts.enqueue({ id: 61, title: 'ВНИМАНИЕ', text: 'C', kind: 'op_finish', mode: 'op' });
+
+check('в очереди три тревоги, на экране первая',
+  App.Alerts.currentAlert && App.Alerts.currentAlert.id === 41 &&
+  App.Alerts.queue.length === 2,
+  'current=' + (App.Alerts.currentAlert && App.Alerts.currentAlert.id) +
+  ' queue=' + App.Alerts.queue.length);
+
+App.Alerts.acknowledge();
+check('подтверждение снимает всю очередь',
+  App.Alerts.currentAlert === null && App.Alerts.queue.length === 0,
+  'current=' + (App.Alerts.currentAlert && App.Alerts.currentAlert.id) +
+  ' queue=' + App.Alerts.queue.length);
+
+freshQueue();
+App.Alerts.enqueue({ id: 41, title: 'ВНИМАНИЕ', text: 'A', kind: 'op_finish', mode: 'op' });
+App.Alerts.acknowledge();
+check('подтверждённая тревога не показывается снова',
+  App.Alerts.currentAlert === null && App.Alerts.queue.length === 0);
+
+// новая тревога после подтверждения — показывается
+App.Alerts.onNativeAlarm({ id: 71, title: 'ВНИМАНИЕ', text: 'новая' });
+check('новая тревога после подтверждения показывается',
+  App.Alerts.currentAlert && App.Alerts.currentAlert.id === 71,
+  'current=' + (App.Alerts.currentAlert && App.Alerts.currentAlert.id));
+
+// смена — сброс памяти о показанных тревогах
+freshQueue();
+App.Alerts.enqueue({ id: 41, title: 'ВНИМАНИЕ', text: 'A', kind: 'op_finish', mode: 'op' });
+App.Alerts.resetQueue();
+check('смена сбрасывает память о показанных тревогах',
+  App.Alerts.handled[41] !== true && App.Alerts.currentAlert === null);
+
+freshQueue();
+
 // ---------- Округление и ранний старт (ТЗ п.6.2 / 6.3) ----------
 const T = (h, m, s) => new Date(2026, 0, 5, h, m, s, 0).getTime();
 const setMode = (roundingMode, earlyAlertSec) => {

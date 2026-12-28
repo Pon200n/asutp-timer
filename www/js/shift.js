@@ -91,6 +91,10 @@ App.Shift = {
 
     App.State.setRunning(true, startMs);
     if (startMs <= Date.now() - 60000) App.State.markStartNotified();
+    // Новая смена — id тревог такие же, как в прошлой. Без сброса памяти о
+    // показанных тревогах они считались бы «уже показанными» и не появились бы
+    // в оверлее.
+    if (App.Alerts) App.Alerts.resetQueue();
     this.rebuild();
     App.UI.setShiftControls(true);
     App.UI.setStartInputsLocked(true);
@@ -115,6 +119,7 @@ App.Shift = {
   stop: function () {
     App.State.setRunning(false, null);
     this.events = [];
+    if (App.Alerts) App.Alerts.resetQueue();
     App.UI.setShiftControls(false);
     App.UI.setStartInputsLocked(false);
     if (App.Locks) App.Locks.enable('startCard');
@@ -259,6 +264,7 @@ App.Shift = {
   resetAll: function () {
     App.State.setRunning(false, null);
     this.events = [];
+    if (App.Alerts) App.Alerts.resetQueue();
     App.UI.setShiftControls(false);
     App.UI.setStartInputsLocked(false);
     if (App.Locks) App.Locks.enable('startCard');

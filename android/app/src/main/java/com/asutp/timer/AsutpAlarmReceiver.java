@@ -56,38 +56,28 @@ public class AsutpAlarmReceiver extends BroadcastReceiver {
         String action = intent.getAction();
 
         if (ACTION_ACK.equals(action)) {
-            // Нажата кнопка «ПРИНЯТО / ДАЛЕЕ» на уведомлении.
+            // Нажата кнопка «ПРИНЯТО / ДАЛЕЕ» на уведомлении
+            // (или свайп в нативном окне тревоги — тот же broadcast).
+            int ackId = intent.getIntExtra(EXTRA_ID, 0);
             // Запрещаем запуск зуммера: он стартует по окончании голоса, и без
-            // этого запрета включился бы уже после подтверждения.
-            AlarmSound.suppress();
+            // этого запрета включился бы уже после подтверждения. Запрет помнит
+            // id — снять его сможет только ДРУГАЯ тревога.
+            AlarmSound.suppress(ackId);
             AlarmSound.stop(ctx);
             AsutpVoice.stop();
-            int ackId = intent.getIntExtra(EXTRA_ID, 0);
             try {
                 NotificationManagerCompat.from(ctx).cancel(NOTIFICATION_ID);
             } catch (Exception e) {
                 Log.e(TAG, "не удалось снять уведомление: " + e.getMessage());
             }
-            // Событие считаем подтверждённым — убираем его из очереди,
-            // следующее (если оно есть) остаётся ждать подтверждения
+            // Очередь сработавших тревог чистим целиком: подтверждённая тревога
+            // и все, что накопились рядом с ней, уже неактуальны (пользователь
+            // их видел и закрыл). Если оставить их в очереди, опрос JS (каждые
+            // 4 с) вернёт их в оверлей — и пришлось бы прокликивать по 10–15 раз.
             try {
-                SharedPreferences sp = AsutpAlarmPlugin.prefs(ctx);
-                org.json.JSONArray queue;
-                try {
-                    queue = new org.json.JSONArray(sp.getString(KEY_PENDING, "[]"));
-                } catch (JSONException e) {
-                    queue = new org.json.JSONArray();
-                }
-                org.json.JSONArray left = new org.json.JSONArray();
-                for (int i = 0; i < queue.length(); i++) {
-                    JSONObject o = queue.optJSONObject(i);
-                    if (o == null) continue;
-                    if (ackId > 0 && o.optInt("id", -1) == ackId) continue;  // подтверждённое
-                    left.put(o);
-                }
-                sp.edit().putString(KEY_PENDING, left.toString()).apply();
+                AsutpAlarmPlugin.clearPendingAlarms(ctx);
             } catch (Exception e) {
-                Log.e(TAG, "не удалось снять отметку события: " + e.getMessage());
+                Log.e(TAG, "не удалось очистить очередь событий: " + e.getMessage());
             }
             AsutpAlarmPlugin.emit("alarmAction", intent.getStringExtra(EXTRA_PAYLOAD));
             return;
@@ -120,19 +110,19 @@ public class AsutpAlarmReceiver extends BroadcastReceiver {
             Log.e(TAG, "не удалось показать уведомление: " + e.getMessage());
         }
 
-        // Запасной путь: окно тревоги запускаем сами, не полагаясь на
-        // полноэкранное намерение.
+        // Запасной путь: окно тревоги запускаем сами — но ТОЛЬКО над
+        // заблокированным экраном (см. launchAlarmWindow).
         //
-        // Почему: полноэкранное намерение система выполняет ТОЛЬКО если канал
-        // уведомлений имеет важность HIGH. Если важность уведомлений для
-        // приложения понижена (в MIUI — «Важность уведомлений»), новый канал
-        // родится с LOW, и окно над замком не появится: будет только звук
-        // (он идёт отдельным путём USAGE_ALARM).
+        // Почему запасной путь нужен: полноэкранное намерение система
+        // выполняет ТОЛЬКО если канал уведомлений имеет важность HIGH. Если
+        // важность уведомлений для приложения понижена (в MIUI — «Важность
+        // уведомлений»), новый канал родится с LOW, и окно над замком не
+        // появится: будет только звук (он идёт отдельным путём USAGE_ALARM).
         //
-        // Прямой запуск Activity работает независимо от важности. Ограничение
-        // Android 10+: из фона нельзя запускать Activity, но у приложения есть
-        // разрешение SYSTEM_ALERT_WINDOW («Отображение поверх других
-        // приложений») — с ним запуск тревоги разрешён.
+        // Почему только над замком: на разблокированном экране решение
+        // принимает система (полноэкранное намерение → уведомление в шторке,
+        // приложение на передний план не выходит). Прямой запуск там ломал
+        // поведение: приложение вылезало поверх другого приложения.
         try {
             launchAlarmWindow(ctx, id, payload);
         } catch (Exception e) {
@@ -142,7 +132,8 @@ public class AsutpAlarmReceiver extends BroadcastReceiver {
         // ТЗ п.5.3: сначала однократно озвучивается текст события,
         // затем в бесконечном цикле идёт резкий зуммер.
         // Если бы одновременно — громкий зуммер заглушал бы голос.
-        AlarmSound.reset();   // новая тревога — снимаем запрет от прошлой
+        final int alertId = id;
+        AlarmSound.reset(alertId);   // новая тревога — снимаем запрет от прошлой
         final Context fctx = ctx;
         String voice = "";
         try {
@@ -154,31 +145,34 @@ public class AsutpAlarmReceiver extends BroadcastReceiver {
 
         if (voice.trim().isEmpty()) {
             // Режим «Только сигнал + вибрация»: голос не нужен — зуммер сразу
-            AlarmSound.start(fctx);
+            AlarmSound.start(fctx, alertId);
         } else {
             try {
                 AsutpVoice.speak(ctx, voice, 1.35f, 1.03f, new AsutpVoice.OnSpeechFinished() {
                     @Override
                     public void onFinished() {
-                        AlarmSound.start(fctx);
+                        AlarmSound.start(fctx, alertId);
                     }
                 });
             } catch (Exception e) {
                 // На заблокированном телефоне (direct boot) движок речи может
                 // не подняться — зуммер включит страховка ниже.
                 Log.e(TAG, "не удалось озвучить: " + e.getMessage());
-                AlarmSound.start(fctx);
+                AlarmSound.start(fctx, alertId);
             }
         }
 
-        // Страховка: если движок речи не отработал — зуммер включим всё равно
+        // Страховка: если движок речи не отработал — зуммер включим всё равно.
+        // Пауза 12 с (было 7): фраза про границу операций длиннее прежней, и при
+        // 7 с зуммер включался ВО ВРЕМЯ голоса — два звука сразу.
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
                 new Runnable() {
                     @Override
                     public void run() {
-                        AlarmSound.start(fctx);
+                        if (AsutpVoice.isSpeaking()) return;   // голос ещё идёт
+                        AlarmSound.start(fctx, alertId);
                     }
-                }, 7000);
+                }, 12000);
 
         AsutpAlarmPlugin.emit("alarmFired", payload);
     }
@@ -320,13 +314,14 @@ public class AsutpAlarmReceiver extends BroadcastReceiver {
             // сработает — окно тревоги не выйдет над замком (звук при этом
             // играет, он идёт отдельным путём USAGE_ALARM).
             //
-            // Окно тревоги в этом случае открывает запасной путь —
-            // прямой запуск Activity (см. launchAlarmWindow).
+            // Окно тревоги в этом случае откроет запасной путь — прямой
+            // запуск Activity (см. launchAlarmWindow); он работает только
+            // над заблокированным экраном.
             NotificationChannel made = nm.getNotificationChannel(CHANNEL_ID);
             if (made != null && made.getImportance() < NotificationManager.IMPORTANCE_HIGH) {
                 Log.w(TAG, "важность канала " + CHANNEL_ID + " = " + made.getImportance()
                         + " (ниже HIGH) — полноэкранное намерение не сработает,"
-                        + " окно откроет запасной путь");
+                        + " над замком окно откроет запасной путь");
             }
         } catch (Exception e) {
             Log.e(TAG, "не удалось создать канал: " + e.getMessage());
@@ -354,7 +349,6 @@ public class AsutpAlarmReceiver extends BroadcastReceiver {
         }
     }
 
-    /**
     /**
      * Открыть окно тревоги напрямую (без полноэкранного намерения).
      *

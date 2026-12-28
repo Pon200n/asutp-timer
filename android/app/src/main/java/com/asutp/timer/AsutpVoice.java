@@ -32,6 +32,14 @@ public class AsutpVoice {
     private static OnSpeechFinished pendingDone = null;
     private static OnSpeechFinished currentDone = null;
 
+    /** Идёт ли сейчас речь — зуммеру это нужно, чтобы не включиться поверх голоса. */
+    private static boolean speaking = false;
+
+    /** Идёт ли сейчас речь. */
+    public static synchronized boolean isSpeaking() {
+        return speaking;
+    }
+
     private static final AudioAttributes ALARM_ATTRS = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -64,6 +72,7 @@ public class AsutpVoice {
         pending = null;
         pendingDone = null;
         currentDone = null;
+        speaking = false;
         try {
             if (tts != null) tts.stop();
         } catch (Exception e) {
@@ -74,6 +83,7 @@ public class AsutpVoice {
     private static synchronized void finish() {
         OnSpeechFinished cb = currentDone;
         currentDone = null;
+        speaking = false;
         if (cb != null) {
             try {
                 cb.onFinished();
@@ -85,6 +95,7 @@ public class AsutpVoice {
 
     private static void utter(String text, float pitch, float rate) {
         try {
+            speaking = true;
             tts.setPitch(pitch);
             tts.setSpeechRate(rate);
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "asutp_" + System.currentTimeMillis());

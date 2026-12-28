@@ -42,6 +42,8 @@ App.Settings = {
     this.setVal('voiceStyle',         s.voiceStyle || 'edgerunners');
     this.setVal('setAlarmNotifMode',  s.alarmNotifMode || 'persistent');
     this.setVal('setAlarmSwipeAction', s.alarmSwipeAction || 'dismiss');
+    this.setVal('setBlockDelay', s.blockDelaySec || 0);
+    this.setVal('setResumeDelay', s.resumeDelaySec || 0);
     this.renderEarlyAlert();
     this.renderRounding();
     this.renderBuildInfo();
@@ -460,6 +462,15 @@ App.Settings = {
         const rng = document.getElementById('setEarlyAlertRange');
         if (rng) rng.value = String(Math.min(300, Math.max(5, v)));
       }
+      this.replanAlerts();
+      return;
+    }
+    if (t.id === 'setBlockDelay' || t.id === 'setResumeDelay') {
+      let v = parseInt(t.value, 10) || 0;
+      if (v < 0) v = 0;
+      if (v > 120) v = 120;
+      t.value = String(v);
+      App.State.setSetting(t.id === 'setBlockDelay' ? 'blockDelaySec' : 'resumeDelaySec', v);
       this.replanAlerts();
       return;
     }

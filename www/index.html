@@ -154,6 +154,20 @@
         </div>
       </div>
       <div class="setting-row">
+        <label for="setBlockDelay">Задержка «начать следующий блок»</label>
+        <div class="set-ctl">
+          <input type="number" id="setBlockDelay" min="0" max="120" step="5" value="0" title="Секунды. 0 — одна тревога на границе блоков">
+          <span class="set-unit">сек</span>
+        </div>
+      </div>
+      <div class="setting-row">
+        <label for="setResumeDelay">Задержка «начать после перерыва»</label>
+        <div class="set-ctl">
+          <input type="number" id="setResumeDelay" min="0" max="120" step="5" value="0" title="Секунды. 0 — одна тревога с текстом «Снять с ПАУЗЫ»">
+          <span class="set-unit">сек</span>
+        </div>
+      </div>
+      <div class="setting-row">
         <label for="setAlarmNotifMode">Уведомление тревоги</label>
         <select id="setAlarmNotifMode">
           <option value="persistent">Постоянное (не смахивается)</option>

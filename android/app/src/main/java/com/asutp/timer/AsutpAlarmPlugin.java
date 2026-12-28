@@ -139,6 +139,22 @@ public class AsutpAlarmPlugin extends Plugin {
         }
     }
 
+    /**
+     * Очистить очередь сработавших тревог (KEY_PENDING).
+     *
+     * Очередь — это то, что JS заберёт при следующем опросе (getPendingAlarm).
+     * Если оставить в ней подтверждённые тревоги, они выскочат в веб-оверлей
+     * снова: пользователь нажал «ПРИНЯТО», а через четыре секунды то же самое
+     * опять на экране — и так до десятка раз.
+     */
+    static void clearPendingAlarms(Context ctx) {
+        try {
+            prefs(ctx).edit().remove(AsutpAlarmReceiver.KEY_PENDING).apply();
+        } catch (Throwable t) {
+            Log.w(TAG, "не удалось очистить очередь тревог: " + t.getMessage());
+        }
+    }
+
     /** В этой загрузке будильники уже восстанавливались? */
     static boolean restoredInThisBoot(Context ctx) {
         int boot = bootCount(ctx);
@@ -552,10 +568,16 @@ public class AsutpAlarmPlugin extends Plugin {
 
     @PluginMethod
     public void ackAlarm(PluginCall call) {
-        // Подтверждение: зуммер больше не запустится, даже если голос ещё идёт
-        AlarmSound.suppress();
+        // Подтверждение: зуммер больше не запустится, даже если голос ещё идёт.
+        // Запрет помнит id тревоги — снять его сможет только другая тревога.
+        int alertId = call.getInt("id", -1);
+        AlarmSound.suppress(alertId);
         AlarmSound.stop(getContext());
         AsutpVoice.stop();
+        // Очередь сработавших тревог чистим: подтверждённая тревога (и всё,
+        // что накопилось рядом) не должна снова выскочить в оверлее при
+        // следующем опросе — иначе пришлось бы прокликивать по 10–15 раз.
+        clearPendingAlarms(getContext());
         call.resolve();
     }
 

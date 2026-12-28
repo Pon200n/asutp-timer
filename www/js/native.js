@@ -356,11 +356,16 @@ App.Native = {
   // ---------- НАПЛЯВНЫЕ СОБЫТИЯ ОТ НАВИВНОГО ПЛАГИНА ----------
 
   listenNativeAlarm: function () {
-    this.alarm.addListener('alarmFired', function (data) {
-      if (App.Alerts) App.Alerts.onNativeAlarm(data);
-    });
+    // Порядок подписки ВАЖЕН: подтверждение подписываем ПЕРВЫМ.
+    // События, пришедшие, пока JS ещё не подписан, Capacitor сохраняет и
+    // отдаёт при подписке — в порядке подписки. Если первым придёт
+    // «alarmFired», уже подтверждённая тревога успеет показаться в оверлее
+    // (и тут же исчезнет).
     this.alarm.addListener('alarmAction', function (data) {
       if (App.Alerts) App.Alerts.onNativeAction(data);
+    });
+    this.alarm.addListener('alarmFired', function (data) {
+      if (App.Alerts) App.Alerts.onNativeAlarm(data);
     });
   },
 
@@ -382,10 +387,13 @@ App.Native = {
     }).catch(function () {});
   },
 
-  // Подтверждение: гасим нативный зуммер и вибрацию
-  ackAlarm: function () {
+  // Подтверждение: гасим нативный зуммер и вибрацию.
+  // alertId — id подтверждённой тревоги: нативная часть чистит свою очередь
+  // сработавших тревог (KEY_PENDING), иначе опрос вернёт их в оверлей.
+  ackAlarm: function (alertId) {
     if (!this.alarmAvailable) return Promise.resolve();
-    return this.alarm.ackAlarm().catch(function () {});
+    const id = (alertId === undefined || alertId === null) ? -1 : Number(alertId);
+    return this.alarm.ackAlarm({ id: isNaN(id) ? -1 : id }).catch(function () {});
   },
 
   // ---------- LIVE-BAR (своя foreground-служба) ----------

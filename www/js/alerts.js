@@ -88,6 +88,11 @@ App.Alerts = {
         const intros = ['Эй, чумба, время вышло!', 'Найт-Сити не ждёт!', 'Сигнал системы!'];
         return intros[Math.floor(Math.random() * intros.length)] + ' ' + text;
       }
+      // Граница операций: одна тревога на «конец + начало».
+      if (kind === 'op_boundary') {
+        const intros = ['Эй, чумба, операция сменилась!', 'Найт-Сити не ждёт!', 'Сигнал системы!'];
+        return intros[Math.floor(Math.random() * intros.length)] + ' ' + text;
+      }
       return text;
     } else {
       if (kind === 'break_start_text') return 'Внимание. Начался перерыв. Операция на паузе.';
@@ -173,11 +178,13 @@ App.Alerts = {
     const isPartial = String(ev.label || '').indexOf('(часть') !== -1;
     const out = [];
 
-    const push = function (k, title, text, kind, mode) {
+    const push = function (k, title, text, kind, mode, delayMs) {
       out.push({
         id: 11 + idx * 10 + k,
-        // Время звонка — с учётом округления и раннего старта
-        atMs: App.Alerts.alarmTimeForSafe(ev.endMs),
+        // Время звонка — с учётом округления и раннего старта.
+        // delayMs — дополнительная задержка (настройка задержки сигнала);
+        // она прибавляется ПОСЛЕ округления, чтобы округление не ломалось.
+        atMs: App.Alerts.alarmTimeForSafe(ev.endMs) + (delayMs || 0),
         title: title,
         text: text,
         // Фраза для озвучки (стиль Edgerunners / деловой) — её произносит
@@ -208,11 +215,42 @@ App.Alerts = {
         }
         return out;
       }
-      // Полное окончание операции
-      push(0, 'ВНИМАНИЕ // ОПЕРАЦИЯ', ev.label + ' ЗАКОНЧИЛАСЬ', 'op_finish', 'op');
-      // Переход к следующей операции — два отдельных оповещения (ТЗ п.5.1)
-      if (next && next.type === 'op' && String(next.label || '').indexOf('(часть') === -1) {
-        push(1, 'ВНИМАНИЕ // НАЧАЛО', 'НУЖНО НАЧАТЬ: ' + next.label, 'op_start', 'op');
+
+      // Следующая операция? Тогда операция закончилась И следующая начинается.
+      const nextIsOp = next && next.type === 'op'
+        && String(next.label || '').indexOf('(часть') === -1;
+
+      if (!nextIsOp) {
+        // Последняя операция (дальше перерыв или конец смены)
+        push(0, 'ВНИМАНИЕ // ОПЕРАЦИЯ', ev.label + ' ЗАКОНЧИЛАСЬ', 'op_finish', 'op');
+        return out;
+      }
+
+      // Граница БЛОКОВ? (следующая операция — из другого блока цепочки).
+      // На такой границе можно дать оператору фору: «начало следующего блока»
+      // приходит с задержкой, а «операция закончилась» — вовремя.
+      const isBlockBorder = next.chainIdx !== ev.chainIdx;
+      const delaySec = isBlockBorder
+        ? (Number(App.State.settings.blockDelaySec) || 0)
+        : 0;
+
+      if (delaySec > 0) {
+        // Два сигнала: факт — вовремя, «начать следующий блок» — с задержкой
+        push(0, 'ВНИМАНИЕ // ОПЕРАЦИЯ', ev.label + ' ЗАКОНЧИЛАСЬ', 'op_finish', 'op');
+        push(1, 'ВНИМАНИЕ // НАЧАЛО',
+          'НУЖНО НАЧАТЬ: ' + App.Alerts.cleanLabel(next.label), 'op_start', 'op',
+          delaySec * 1000);
+      } else {
+        // Одна тревога на обе части (по умолчанию).
+        // Раньше здесь были два отдельных оповещения с ОДНИМ временем
+        // срабатывания: они приходили за ~70 мс друг за другом, вторая фраза
+        // обрывала первую (TextToSpeech QUEUE_FLUSH), а нативное окно
+        // (singleTask) показывало вторую тревогу, а веб-оверлей — первую.
+        // Из-за этого подтверждения не совпадали и оставались «мёртвые»
+        // оповещения в приложении.
+        push(0, 'ВНИМАНИЕ // ОПЕРАЦИЯ',
+          ev.label + ' ЗАКОНЧИЛАСЬ. НУЖНО НАЧАТЬ: ' + App.Alerts.cleanLabel(next.label),
+          'op_boundary', 'op');
       }
       return out;
     }
@@ -229,7 +267,16 @@ App.Alerts = {
     // --- Конец перерыва ---
     if (ev.type === 'break_end') {
       const frozenOp = (next && next.type === 'op') ? this.cleanLabel(next.label) : '';
-      push(0, 'ПЕРЕРЫВ ОКОНЧЕН', 'ПЕРЕРЫВ ЗАКОНЧИЛСЯ. Снять с ПАУЗЫ: ' + frozenOp, 'break_end_text', 'break');
+      // Задержка оповещения «начать операцию после паузы»: перерыв закончился
+      // — сообщаем сразу, а «снять с паузы» — с задержкой (настройка).
+      const delaySec = Number(App.State.settings.resumeDelaySec) || 0;
+      if (delaySec > 0 && frozenOp) {
+        push(0, 'ПЕРЕРЫВ ОКОНЧЕН', 'ПЕРЕРЫВ ЗАКОНЧИЛСЯ', 'break_end_text', 'break');
+        push(1, 'ВНИМАНИЕ // ОПЕРАЦИЯ', 'Снять с ПАУЗЫ: ' + frozenOp, 'op_start', 'op',
+          delaySec * 1000);
+      } else {
+        push(0, 'ПЕРЕРЫВ ОКОНЧЕН', 'ПЕРЕРЫВ ЗАКОНЧИЛСЯ. Снять с ПАУЗЫ: ' + frozenOp, 'break_end_text', 'break');
+      }
       return out;
     }
 
@@ -351,9 +398,7 @@ App.Alerts = {
     // ПЕРВУЮ (события alarmFired идут по порядку). Id не совпадали, и
     // acknowledge() не вызывался: оверлей висел, а его звуковой цикл
     // продолжал пищать каждые 3.5 с.
-    if (this.isShowing && this.currentAlert) {
-      this.acknowledge();
-    }
+    this.acknowledge();
   },
 
   enqueue: function (alert) {
@@ -407,6 +452,13 @@ App.Alerts = {
     }
   },
 
+  /**
+   * Подтверждение тревоги.
+   *
+   * Снимает ВСЁ, что уже сработало: подтверждённую тревогу и все остальные,
+   * что накопились в очереди (пока приложение было убито или лежало в фоне).
+   * Они уже неактуальны — прокликивать их по одной было мучением (10–15 раз).
+   */
   acknowledge: function () {
     if (this.alarmLoopTimer) {
       clearInterval(this.alarmLoopTimer);
@@ -420,8 +472,10 @@ App.Alerts = {
     } catch (e) {}
     if (App.Native && (App.Native.available || App.Native.alarmAvailable)) {
       App.Native.stopSpeak();
-      // Гасим нативный зуммер (USAGE_ALARM) и вибрацию
-      App.Native.ackAlarm();
+      // Гасим нативный зуммер (USAGE_ALARM) и вибрацию.
+      // Нативная часть заодно чистит свою очередь сработавших тревог —
+      // иначе опрос (каждые 4 с) вернёт их обратно в оверлей.
+      App.Native.ackAlarm(this.currentAlert ? this.currentAlert.id : -1);
       // Убираем подтверждённое уведомление из шторки
       if (App.Native.available && this.currentAlert && this.currentAlert.id !== undefined) {
         App.Native.cancelById(this.currentAlert.id);
@@ -429,8 +483,27 @@ App.Alerts = {
     }
     this.currentAlert = null;
     this.isShowing = false;
-    // Следующий алерт из очереди — откроется сразу
-    this.showNext();
+    // Всё, что уже сработало, снято разом (см. выше). Тревоги, которые
+    // сработают ПОЗЖЕ, придут обычным путём (alarmFired → onNativeAlarm).
+    this.queue = [];
+  },
+
+  /**
+   * Новая смена — новые тревоги (id у них те же номера, но смена другая).
+   * Без сброса памяти о показанных тревогах тревоги новой смены считались бы
+   * «уже показанными» и не появились бы в оверлее.
+   */
+  resetQueue: function () {
+    if (this.alarmLoopTimer) {
+      clearInterval(this.alarmLoopTimer);
+      this.alarmLoopTimer = null;
+    }
+    this.queue = [];
+    this.currentAlert = null;
+    this.isShowing = false;
+    this.handled = {};
+    const ov = document.getElementById('alarmOverlay');
+    if (ov) ov.style.display = 'none';
   },
 
   // ---------- ОБРАБОТЧИКИ КЛИКОВ ----------
