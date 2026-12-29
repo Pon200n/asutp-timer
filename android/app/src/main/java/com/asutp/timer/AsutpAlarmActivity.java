@@ -1,8 +1,10 @@
 package com.asutp.timer;
 
 import android.app.Activity;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
@@ -26,6 +28,8 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import androidx.core.content.ContextCompat;
 
 import org.json.JSONObject;
 
@@ -60,6 +64,9 @@ public class AsutpAlarmActivity extends Activity {
     private static final int C_MUTED = 0xFF64748B;
 
     private boolean forwarded = false;
+
+    /** Приём подтверждения извне (шторка, Bluetooth-пульт): окно надо закрыть. */
+    private BroadcastReceiver ackReceiver;
 
     // Бейдж — чтобы перекрасить при подтверждении
     private TextView badgeView;
@@ -104,6 +111,73 @@ public class AsutpAlarmActivity extends Activity {
         } catch (Exception e) {
             Log.e(TAG, "экран тревоги: " + e.getMessage());
         }
+        registerAckReceiver();
+    }
+
+    /**
+     * Тревогу подтвердили из другого места — из шторки или с Bluetooth-пульта.
+     * Окно об этом не знает, поэтому слушает широковещательное действие.
+     *
+     * Отдельный Intent в Activity не годится: он открыл бы окно поверх того
+     * приложения, которое сейчас на экране (та самая регрессия, что чинили
+     * 09.12). Broadcast с setPackage() ловит только наше приложение.
+     */
+    private void registerAckReceiver() {
+        try {
+            IntentFilter filter = new IntentFilter(AsutpAlarmReceiver.ACTION_WINDOW_ACK);
+            ackReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    confirmAndClose();
+                }
+            };
+            ContextCompat.registerReceiver(this, ackReceiver, filter,
+                    ContextCompat.RECEIVER_NOT_EXPORTED);
+        } catch (Exception e) {
+            Log.w(TAG, "приём подтверждения: " + e.getMessage());
+        }
+    }
+
+    /** Тревогу сняли извне: показываем «ПРИНЯТО» и закрываем окно. */
+    private void confirmAndClose() {
+        try {
+            showConfirmed();
+        } catch (Exception e) {
+            Log.w(TAG, "подтверждение извне: " + e.getMessage());
+        }
+        try {
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                finish();
+                            } catch (Exception e) {
+                                Log.w(TAG, "закрытие: " + e.getMessage());
+                            }
+                        }
+                    }, 900);
+        } catch (Exception e) {
+            Log.w(TAG, "закрытие: " + e.getMessage());
+            try {
+                finish();
+            } catch (Exception e2) {
+                Log.w(TAG, "finish: " + e2.getMessage());
+            }
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        try {
+            if (ackReceiver != null) {
+                unregisterReceiver(ackReceiver);
+                ackReceiver = null;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "снятие приёмника: " + e.getMessage());
+        }
+        super.onDestroy();
     }
 
     @Override

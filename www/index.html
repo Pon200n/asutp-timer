@@ -304,6 +304,43 @@
       </details>
       <button class="btn-save-lock" id="tplSaveBtn" style="display:none;">✓ СОХРАНИТЬ И ЗАКРЫТЬ</button>
     </div>
+
+    <!-- Bluetooth-пульт: кнопка, снимающая тревогу на расстоянии
+         (Arduino + HM-10). MAC-адрес пульта — в поле ниже. -->
+    <div class="card" id="btCard">
+      <div class="sec-header">
+        <div class="sec-title" style="margin:0;">09 // Bluetooth-пульт</div>
+      </div>
+      <div style="font-size:11px;color:var(--muted);margin:8px 0 10px;">
+        Кнопка, снимающая тревогу на расстоянии (Arduino + HM-10). Пульт работает,
+        пока идёт смена. MAC-адрес — тот, что подписан на модуле (AT+NAME в
+        AT-режиме, либо в настройках Bluetooth телефона).
+      </div>
+      <div class="setting-row">
+        <label for="btEnabled">Пульт включён</label>
+        <div class="set-ctl">
+          <input type="checkbox" id="btEnabled" class="sw" title="Вкл/выкл пульт">
+        </div>
+      </div>
+      <div class="setting-row">
+        <label for="btMac">MAC-адрес пульта</label>
+        <div class="set-ctl">
+          <input type="text" id="btMac" placeholder="AA:BB:CC:DD:EE:FF" maxlength="17"
+                 style="min-width:180px;font-size:12px;text-transform:uppercase;">
+        </div>
+      </div>
+      <div class="setting-row">
+        <label>Связь</label>
+        <div class="set-ctl">
+          <span id="btStatus" style="font-size:12px;color:var(--muted);">—</span>
+        </div>
+      </div>
+      <div class="setting-row">
+        <label for="btnBtTest">Проверка связи</label>
+        <button class="btn-small" id="btnBtTest">Проверить пульт</button>
+      </div>
+      <button class="btn-small" id="btnBtSave" style="width:100%;margin-top:10px;">СОХРАНИТЬ</button>
+    </div>
   </div>
 
   <div id="alarmOverlay">

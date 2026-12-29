@@ -49,6 +49,85 @@ App.Settings = {
     this.renderBuildInfo();
     this.renderBreaks();
     this.renderAlarmBackgrounds();
+    this.renderBle();
+  },
+
+  // ---------- BLUETOOTH-ПУЛЬТ ----------
+
+  /** Показывает состояние пульта: подключён, не подключён, какая ошибка. */
+  renderBle: function () {
+    const self = this;
+    const mac = document.getElementById('btMac');
+    const en = document.getElementById('btEnabled');
+    const st = document.getElementById('btStatus');
+    if (!App.Native || !App.Native.btAvailable) {
+      if (st) st.textContent = 'не поддерживается';
+      return;
+    }
+    App.Native.btConfig().then(function (cfg) {
+      if (!cfg) { if (st) st.textContent = '—'; return; }
+      // Не затираем MAC, пока в него печатают.
+      if (mac && document.activeElement !== mac) mac.value = cfg.mac || '';
+      if (en) en.checked = !!cfg.enabled;
+      if (!st) return;
+      if (cfg.connected) {
+        st.textContent = 'подключено';
+        st.style.color = 'var(--green)';
+      } else if (cfg.error) {
+        st.textContent = cfg.error;
+        st.style.color = 'var(--red)';
+      } else {
+        st.textContent = 'не подключено';
+        st.style.color = 'var(--muted)';
+      }
+      self.renderBleTimer && clearTimeout(self.renderBleTimer);
+      // Пока карточка на экране — обновляем статус раз в 3 с.
+      self.renderBleTimer = setTimeout(function () { self.renderBle(); }, 3000);
+    });
+  },
+
+  /** Сохранить настройки пульта и применить: включён → сервис запущен. */
+  saveBle: function () {
+    const self = this;
+    if (!App.Native || !App.Native.btAvailable) return;
+    const macEl = document.getElementById('btMac');
+    const enEl = document.getElementById('btEnabled');
+    const mac = macEl ? macEl.value.trim().toUpperCase() : '';
+    const enabled = !!(enEl && enEl.checked);
+    if (macEl) macEl.value = mac;
+
+    const apply = function () {
+      App.Native.btSetConfig(mac, enabled).then(function () {
+        if (App.Toast) App.Toast.show(enabled ? 'Пульт включён' : 'Пульт выключен');
+        self.renderBle();
+      });
+    };
+
+    if (!enabled) { apply(); return; }
+    // На Android 12+ Bluetooth — разрешение пользователя, без него сервис
+    // типа connectedDevice не запустится.
+    App.Native.btRequestPermission().then(function (res) {
+      if (res && res.granted) {
+        apply();
+      } else {
+        if (App.Toast) App.Toast.show('Нужен доступ к Bluetooth');
+        self.renderBle();
+      }
+    });
+  },
+
+  /** Проверка связи: пульт должен мигнуть зелёным. */
+  testBle: function () {
+    const self = this;
+    if (!App.Native || !App.Native.btAvailable) return;
+    App.Native.btTest().then(function (res) {
+      if (res && res.sent) {
+        if (App.Toast) App.Toast.show('Пульт должен мигнуть зелёным');
+      } else {
+        if (App.Toast) App.Toast.show('Пульт не подключён');
+      }
+      self.renderBle();
+    });
   },
 
   // ---------- СВЕДЕНИЯ О СБОРКЕ ----------
@@ -201,6 +280,15 @@ App.Settings = {
     }
     if (t.id === 'btnNotifSettings') {
       this.openNotificationSettings();
+      return;
+    }
+    // Bluetooth-пульт
+    if (t.id === 'btnBtTest') {
+      this.testBle();
+      return;
+    }
+    if (t.id === 'btnBtSave') {
+      this.saveBle();
       return;
     }
     // Кнопки тестовых уведомлений (проверка доставки на браслет/часы)
@@ -463,6 +551,11 @@ App.Settings = {
         if (rng) rng.value = String(Math.min(300, Math.max(5, v)));
       }
       this.replanAlerts();
+      return;
+    }
+    if (t.id === 'btEnabled') {
+      // Тумблер сразу применяется: включили пульт — сервис должен подняться.
+      this.saveBle();
       return;
     }
     if (t.id === 'setBlockDelay' || t.id === 'setResumeDelay') {

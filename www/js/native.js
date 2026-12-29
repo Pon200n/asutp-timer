@@ -26,6 +26,8 @@ App.Native = {
   ln: null,                // @capacitor/local-notifications
   tts: null,               // @capacitor-community/text-to-speech
   alarm: null,             // AsutpAlarm (внутри приложения)
+  bt: null,                // AsutpBt — Bluetooth-пульт (внутри приложения)
+  btAvailable: false,
   fgs: null,               // @capawesome-team/capacitor-android-foreground-service
   permission: null,
   exactAlarm: null,
@@ -81,6 +83,14 @@ App.Native = {
         // не дожидаясь очередного опроса
         this.pollPendingAlarm();
         this.startPendingPoll();
+      }
+    }.bind(this));
+
+    // Bluetooth-пульт (Arduino + HM-10): кнопка «снять тревогу».
+    step('asutpBt', function () {
+      if (this.cap.registerPlugin && has('AsutpBt')) {
+        this.bt = this.cap.registerPlugin('AsutpBt');
+        this.btAvailable = true;
       }
     }.bind(this));
 
@@ -390,10 +400,45 @@ App.Native = {
   // Подтверждение: гасим нативный зуммер и вибрацию.
   // alertId — id подтверждённой тревоги: нативная часть чистит свою очередь
   // сработавших тревог (KEY_PENDING), иначе опрос вернёт их в оверлей.
-  ackAlarm: function (alertId) {
+  // atMs — время срабатывания: id повторяется от смены к смене, а пара
+  // (id + atMs) однозначно определяет экземпляр тревоги.
+  ackAlarm: function (alertId, atMs) {
     if (!this.alarmAvailable) return Promise.resolve();
     const id = (alertId === undefined || alertId === null) ? -1 : Number(alertId);
-    return this.alarm.ackAlarm({ id: isNaN(id) ? -1 : id }).catch(function () {});
+    const t = (atMs === undefined || atMs === null) ? -1 : Number(atMs);
+    return this.alarm.ackAlarm({
+      id: isNaN(id) ? -1 : id,
+      atMs: isNaN(t) ? -1 : t
+    }).catch(function () {});
+  },
+
+  // ---------- BLUETOOTH-ПУЛЬТ ----------
+  // Пульт (Arduino + HM-10) — кнопка «снять тревогу». Связь держит
+  // нативный foreground-сервис, настройки (MAC, включён ли) — в нём же.
+
+  /** Настройки и состояние связи: { mac, enabled, connected, error }. */
+  btConfig: function () {
+    if (!this.btAvailable) return Promise.resolve(null);
+    return this.bt.config().catch(function () { return null; });
+  },
+
+  /** Сохранить настройки пульта: MAC-адрес и «включён ли». */
+  btSetConfig: function (mac, enabled) {
+    if (!this.btAvailable) return Promise.resolve(null);
+    return this.bt.setConfig({ mac: mac || '', enabled: !!enabled })
+      .catch(function () { return null; });
+  },
+
+  /** Разрешение на Bluetooth. На Android 12+ спрашивает пользователя. */
+  btRequestPermission: function () {
+    if (!this.btAvailable) return Promise.resolve({ granted: false });
+    return this.bt.requestPermission().catch(function () { return { granted: false }; });
+  },
+
+  /** Проверка связи: пульт должен мигнуть зелёным. */
+  btTest: function () {
+    if (!this.btAvailable) return Promise.resolve({ sent: false });
+    return this.bt.test().catch(function () { return { sent: false }; });
   },
 
   // ---------- LIVE-BAR (своя foreground-служба) ----------

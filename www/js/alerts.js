@@ -376,6 +376,10 @@ App.Alerts = {
       kind: extra.kind || data.kind,
       mode: extra.mode || data.mode,
       eventIdx: (extra.eventIdx !== undefined ? extra.eventIdx : data.eventIdx),
+      // Время срабатывания: по нему тревога опознаётся как конкретный
+      // экземпляр (id повторяется от смены к смене). Нужно для подтверждения.
+      atMs: (data.atMs !== undefined && data.atMs !== null) ? data.atMs
+        : ((extra.atMs !== undefined && extra.atMs !== null) ? extra.atMs : -1),
       // Голос и зуммер в этом случае уже произвела нативная часть
       spokenNatively: true
     });
@@ -475,7 +479,8 @@ App.Alerts = {
       // Гасим нативный зуммер (USAGE_ALARM) и вибрацию.
       // Нативная часть заодно чистит свою очередь сработавших тревог —
       // иначе опрос (каждые 4 с) вернёт их обратно в оверлей.
-      App.Native.ackAlarm(this.currentAlert ? this.currentAlert.id : -1);
+      App.Native.ackAlarm(this.currentAlert ? this.currentAlert.id : -1,
+        this.currentAlert ? this.currentAlert.atMs : -1);
       // Убираем подтверждённое уведомление из шторки
       if (App.Native.available && this.currentAlert && this.currentAlert.id !== undefined) {
         App.Native.cancelById(this.currentAlert.id);

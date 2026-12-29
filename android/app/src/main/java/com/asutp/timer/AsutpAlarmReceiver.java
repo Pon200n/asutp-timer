@@ -43,6 +43,22 @@ public class AsutpAlarmReceiver extends BroadcastReceiver {
     public static final String KEY_PENDING = "pending";
 
     /**
+     * Ключи текущей тревоги — чтобы Bluetooth-пульт (и любой другой внешний
+     * источник) мог снять её тем же broadcast'ом, что и кнопка «ПРИНЯТО».
+     * Хранятся в device-protected хранилище: пульт работает, даже когда
+     * приложение давно не открывали.
+     */
+    public static final String KEY_ACTIVE_ID = "active_id";
+    public static final String KEY_ACTIVE_PAYLOAD = "active_payload";
+
+    /**
+     * Широковещательное действие «окно тревоги подтверждено».
+     * Его слушает нативный экран тревоги (AsutpAlarmActivity) — чтобы он
+     * закрывался, когда тревогу сняли с пульта или из шторки.
+     */
+    public static final String ACTION_WINDOW_ACK = "com.asutp.timer.WINDOW_ACK";
+
+    /**
      * Фиксированный id уведомления тревоги: все тревоги смены занимают
      * ОДНО место в шторке — новая заменяет предыдущую, а не копится стопкой.
      */
@@ -59,10 +75,12 @@ public class AsutpAlarmReceiver extends BroadcastReceiver {
             // Нажата кнопка «ПРИНЯТО / ДАЛЕЕ» на уведомлении
             // (или свайп в нативном окне тревоги — тот же broadcast).
             int ackId = intent.getIntExtra(EXTRA_ID, 0);
+            String ackPayload = intent.getStringExtra(EXTRA_PAYLOAD);
             // Запрещаем запуск зуммера: он стартует по окончании голоса, и без
             // этого запрета включился бы уже после подтверждения. Запрет помнит
-            // id — снять его сможет только ДРУГАЯ тревога.
-            AlarmSound.suppress(ackId);
+            // КЛЮЧ тревоги (id + время), а не просто id: id повторяется от смены
+            // к смене, и запрет от первой смены заглушил бы вторую.
+            AlarmSound.suppress(AlarmSound.key(ackId, atMsOf(ackPayload)));
             AlarmSound.stop(ctx);
             AsutpVoice.stop();
             try {
@@ -70,6 +88,11 @@ public class AsutpAlarmReceiver extends BroadcastReceiver {
             } catch (Exception e) {
                 Log.e(TAG, "не удалось снять уведомление: " + e.getMessage());
             }
+            // Тревоги больше нет — забываем её, чтобы пульт в следующий раз
+            // не пытался снять уже снятое.
+            clearActiveAlarm(ctx);
+            // Пульту отвечаем «OK»: загорается зелёный, вибрация прекращается.
+            AsutpBleService.notifyOk(ctx);
             // Очередь сработавших тревог чистим целиком: подтверждённая тревога
             // и все, что накопились рядом с ней, уже неактуальны (пользователь
             // их видел и закрыл). Если оставить их в очереди, опрос JS (каждые
@@ -79,7 +102,18 @@ public class AsutpAlarmReceiver extends BroadcastReceiver {
             } catch (Exception e) {
                 Log.e(TAG, "не удалось очистить очередь событий: " + e.getMessage());
             }
-            AsutpAlarmPlugin.emit("alarmAction", intent.getStringExtra(EXTRA_PAYLOAD));
+            // Нативное окно тревоги (ползунок с «ПРИНЯТО») само о себе не знает,
+            // что тревогу сняли — сообщаем ему отдельным широковещательным
+            // действием. Отдельный Intent в Activity не годится: он открыл бы
+            // окно поверх того приложения, которое сейчас на экране.
+            try {
+                Intent win = new Intent(ACTION_WINDOW_ACK);
+                win.setPackage(ctx.getPackageName());
+                ctx.sendBroadcast(win);
+            } catch (Exception e) {
+                Log.e(TAG, "не удалось сообщить окну тревоги: " + e.getMessage());
+            }
+            AsutpAlarmPlugin.emit("alarmAction", ackPayload);
             return;
         }
 
@@ -133,7 +167,18 @@ public class AsutpAlarmReceiver extends BroadcastReceiver {
         // затем в бесконечном цикле идёт резкий зуммер.
         // Если бы одновременно — громкий зуммер заглушал бы голос.
         final int alertId = id;
-        AlarmSound.reset(alertId);   // новая тревога — снимаем запрет от прошлой
+        // Ключ тревоги: id + время срабатывания. По одному id запрет зуммера
+        // вести нельзя — id повторяется от смены к смене.
+        final String alertKey = AlarmSound.key(alertId, atMsOf(payload));
+        AlarmSound.reset(alertKey);   // новая тревога — снимаем запрет от прошлой
+        // Новая тревога глушит зуммер предыдущей: иначе зуммер старой тревоги
+        // играет поверх голоса новой — «как будто две одновременно звучат».
+        AlarmSound.stop(ctx);
+        // Запоминаем текущую тревогу: по кнопке Bluetooth-пульта её надо будет
+        // снять тем же broadcast'ом, что и по кнопке «ПРИНЯТО» на уведомлении.
+        saveActiveAlarm(ctx, alertId, payload);
+        // Пульту сообщаем: загорелась тревога — красный мигающий и вибрация.
+        AsutpBleService.notifyAlarm(ctx);
         final Context fctx = ctx;
         String voice = "";
         try {
@@ -145,20 +190,20 @@ public class AsutpAlarmReceiver extends BroadcastReceiver {
 
         if (voice.trim().isEmpty()) {
             // Режим «Только сигнал + вибрация»: голос не нужен — зуммер сразу
-            AlarmSound.start(fctx, alertId);
+            AlarmSound.start(fctx, alertKey);
         } else {
             try {
                 AsutpVoice.speak(ctx, voice, 1.35f, 1.03f, new AsutpVoice.OnSpeechFinished() {
                     @Override
                     public void onFinished() {
-                        AlarmSound.start(fctx, alertId);
+                        AlarmSound.start(fctx, alertKey);
                     }
                 });
             } catch (Exception e) {
                 // На заблокированном телефоне (direct boot) движок речи может
                 // не подняться — зуммер включит страховка ниже.
                 Log.e(TAG, "не удалось озвучить: " + e.getMessage());
-                AlarmSound.start(fctx, alertId);
+                AlarmSound.start(fctx, alertKey);
             }
         }
 
@@ -170,11 +215,52 @@ public class AsutpAlarmReceiver extends BroadcastReceiver {
                     @Override
                     public void run() {
                         if (AsutpVoice.isSpeaking()) return;   // голос ещё идёт
-                        AlarmSound.start(fctx, alertId);
+                        AlarmSound.start(fctx, alertKey);
                     }
                 }, 12000);
 
         AsutpAlarmPlugin.emit("alarmFired", payload);
+    }
+
+    /**
+     * Время срабатывания тревоги из payload (миллисекунды epoch).
+     * Нужно для ключа тревоги: id повторяется от смены к смене, а время — нет.
+     */
+    static long atMsOf(String payload) {
+        if (payload == null) return -1L;
+        try {
+            return new JSONObject(payload).optLong("atMs", -1L);
+        } catch (JSONException e) {
+            return -1L;
+        }
+    }
+
+    /**
+     * Запомнить текущую тревогу — чтобы внешний источник (Bluetooth-пульт)
+     * мог её снять. Хранится в device-protected хранилище: пульт работает,
+     * даже когда приложение давно не открывали.
+     */
+    static void saveActiveAlarm(Context ctx, int id, String payload) {
+        try {
+            AsutpAlarmPlugin.prefs(ctx).edit()
+                    .putInt(KEY_ACTIVE_ID, id)
+                    .putString(KEY_ACTIVE_PAYLOAD, payload == null ? "" : payload)
+                    .apply();
+        } catch (Exception e) {
+            Log.e(TAG, "не удалось запомнить тревогу: " + e.getMessage());
+        }
+    }
+
+    /** Тревога снята — забываем её. */
+    static void clearActiveAlarm(Context ctx) {
+        try {
+            AsutpAlarmPlugin.prefs(ctx).edit()
+                    .remove(KEY_ACTIVE_ID)
+                    .remove(KEY_ACTIVE_PAYLOAD)
+                    .apply();
+        } catch (Exception e) {
+            Log.e(TAG, "не удалось забыть тревогу: " + e.getMessage());
+        }
     }
 
     private void showNotification(Context ctx, int id, String payload) {

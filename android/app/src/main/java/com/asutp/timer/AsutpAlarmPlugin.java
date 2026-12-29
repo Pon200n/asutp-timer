@@ -155,6 +155,27 @@ public class AsutpAlarmPlugin extends Plugin {
         }
     }
 
+    /**
+     * id текущей (ещё не подтверждённой) тревоги — 0, если тревоги нет.
+     * Нужен Bluetooth-пульту: по кнопке он снимает тревогу.
+     */
+    static int activeAlarmId(Context ctx) {
+        try {
+            return prefs(ctx).getInt(AsutpAlarmReceiver.KEY_ACTIVE_ID, 0);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** Payload текущей тревоги (нужен, чтобы JS получил событие alarmAction). */
+    static String activeAlarmPayload(Context ctx) {
+        try {
+            return prefs(ctx).getString(AsutpAlarmReceiver.KEY_ACTIVE_PAYLOAD, "");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     /** В этой загрузке будильники уже восстанавливались? */
     static boolean restoredInThisBoot(Context ctx) {
         int boot = bootCount(ctx);
@@ -568,12 +589,26 @@ public class AsutpAlarmPlugin extends Plugin {
 
     @PluginMethod
     public void ackAlarm(PluginCall call) {
-        // Подтверждение: зуммер больше не запустится, даже если голос ещё идёт.
-        // Запрет помнит id тревоги — снять его сможет только другая тревога.
+        // Подтверждение из JS (веб-оверлей). Зуммер больше не запустится, даже
+        // если голос ещё идёт. Запрет помнит КЛЮЧ тревоги (id + время) — по
+        // одному id нельзя: он повторяется от смены к смене.
         int alertId = call.getInt("id", -1);
-        AlarmSound.suppress(alertId);
+        long atMs = call.getLong("atMs", -1L);
+        AlarmSound.suppress(AlarmSound.key(alertId, atMs));
         AlarmSound.stop(getContext());
         AsutpVoice.stop();
+        // Нативное уведомление тревоги снимаем: нативный путь подтверждения
+        // (кнопка «ПРИНЯТО» в шторке) его снимает, а из веб-оверлея оно оставалось
+        // висеть в шторке до следующей тревоги.
+        try {
+            NotificationManagerCompat.from(getContext()).cancel(AsutpAlarmReceiver.NOTIFICATION_ID);
+        } catch (Exception e) {
+            Log.e(TAG, "не удалось снять уведомление: " + e.getMessage());
+        }
+        // Тревога снята — забываем её.
+        AsutpAlarmReceiver.clearActiveAlarm(getContext());
+        // Пульту отвечаем «OK»: зелёный светодиод, вибрация прекращается.
+        AsutpBleService.notifyOk(getContext());
         // Очередь сработавших тревог чистим: подтверждённая тревога (и всё,
         // что накопилось рядом) не должна снова выскочить в оверлее при
         // следующем опросе — иначе пришлось бы прокликивать по 10–15 раз.
@@ -786,6 +821,10 @@ public class AsutpAlarmPlugin extends Plugin {
         try {
             JSONObject o = new JSONObject(payload);
             out.put("id", o.optInt("id"));
+            // Время срабатывания: по нему тревога опознаётся как КОНКРЕТНЫЙ
+            // экземпляр (id повторяется от смены к смене). Нужно, чтобы
+            // подтверждение из веб-оверлея гасило именно свою тревогу.
+            out.put("atMs", o.optLong("atMs", -1L));
             out.put("title", o.optString("title", ""));
             out.put("text", o.optString("text", ""));
             out.put("kind", o.optString("kind", ""));

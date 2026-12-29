@@ -69,6 +69,16 @@
                 android:value="Системные будильники смены АСУТП: постоянное уведомление с текущей операцией, обратным отсчётом и прогрессом" />
         </service>
 
+        <!-- Bluetooth-пульт: держит связь с Arduino+HM-10, чтобы кнопкой
+             снять тревогу. Отдельный foreground-сервис (не Live-Bar):
+             MIUI убивает процесс в фоне, а пульт должен работать всегда
+             во время смены. Тип connectedDevice — по назначению.
+             directBootAware НЕ ставим: Bluetooth в direct boot недоступен. -->
+        <service
+            android:name="com.asutp.timer.AsutpBleService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
         <!-- Системные будильники смены (AlarmManager → полноэкранное уведомление).
              directBootAware: тревога должна сработать и на заблокированном
              телефоне (после перезагрузки, до первого касания). -->
@@ -114,6 +124,22 @@
 <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+<!-- Bluetooth-пульт (Arduino + HM-10): снять тревогу кнопкой.
+     На Android 12+ BLUETOOTH_CONNECT/SCAN выдаются пользователем при первом
+     включении пульта. neverForLocation — мы не определяем местоположение,
+     поэтому доступ к геолокации не нужен. -->
+<uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+<uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+    android:usesPermissionFlags="neverForLocation" />
+<!-- Android 11 и ниже: BLUETOOTH/BLUETOOTH_ADMIN выдаются при установке -->
+<uses-permission android:name="android.permission.BLUETOOTH"
+    android:maxSdkVersion="30" />
+<uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
+    android:maxSdkVersion="30" />
+<!-- foreground-сервис типа connectedDevice (на Android 14+ это разрешение
+     обязательно, иначе — падение при запуске сервиса) -->
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 <!-- MIUI не даёт выйти поверх блокировки без этого разрешения:
      в логах было "Show when locked PermissionDenied". Разрешение выдаётся
      пользователем один раз в настройках приложения. -->
