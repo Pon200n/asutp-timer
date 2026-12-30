@@ -24,6 +24,7 @@
 | папка | что | куда переносим |
 |---|---|---|
 | `alarm-window/` | экран оповещения тревоги (нативный) | `android/app/src/main/java/com/asutp/timer/AsutpAlarmActivity.java` |
+| `bt-remote/` | Bluetooth-пульт тревоги: скетч Arduino, протокол, схема подключения, **версии прошивок** (откат — `tools\flash-remote.ps1 -Version v1`) | `android/app/src/main/java/com/asutp/timer/AsutpBleService.java` |
 
 ## Картинки
 
