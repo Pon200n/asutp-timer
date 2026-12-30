@@ -347,7 +347,10 @@ App.Alerts = {
     const self = this;
     const alerts = this.buildAlerts(ev, idx, App.Shift.events);
     if (!alerts.length) return;
-    setTimeout(function () {
+    const t = setTimeout(function () {
+      self._fallbackTimers = (self._fallbackTimers || []).filter(function (x) {
+        return x.timer !== t;
+      });
       for (let i = 0; i < alerts.length; i++) {
         const a = alerts[i];
         if (self.handled[a.id]) continue;
@@ -356,6 +359,31 @@ App.Alerts = {
         self.enqueue(a);
       }
     }, 4000);
+    // Запоминаем таймер и какие тревоги он показывает: если тревогу сняли
+    // до того, как он сработал, показывать её позже уже не надо.
+    if (!this._fallbackTimers) this._fallbackTimers = [];
+    this._fallbackTimers.push({
+      timer: t,
+      ids: alerts.map(function (a) { return a.id; })
+    });
+  },
+
+  /**
+   * Отменить отложенные резервные показы тревоги — по подтверждённой тревоге.
+   * Остальные не трогаем: у них свои тревоги, они ещё не сняты.
+   */
+  cancelFallbacks: function (alertId) {
+    if (!this._fallbackTimers || !this._fallbackTimers.length) return;
+    const rest = [];
+    for (let i = 0; i < this._fallbackTimers.length; i++) {
+      const f = this._fallbackTimers[i];
+      if (alertId !== undefined && alertId !== -1 && f.ids.indexOf(alertId) >= 0) {
+        clearTimeout(f.timer);
+      } else {
+        rest.push(f);
+      }
+    }
+    this._fallbackTimers = rest;
   },
 
   // Системное уведомление доставлено — это сигнал тревоги.
@@ -392,6 +420,10 @@ App.Alerts = {
     const extra = data.extra || {};
     const id = (extra.alertId !== undefined && extra.alertId !== null) ? extra.alertId : data.id;
     if (id !== undefined && id !== null) this.handled[id] = true;
+
+    // Тревогу сняли извне (шторка, Bluetooth-пульт) — отложенный резервный
+    // показ этой тревоги отменяем.
+    if (id !== undefined && id !== null) this.cancelFallbacks(id);
 
     // Нативная часть уже погасила зуммер и голос — значит, тревога
     // подтверждена, и веб-оверлей надо закрыть в любом случае.
@@ -464,6 +496,13 @@ App.Alerts = {
    * Они уже неактуальны — прокликивать их по одной было мучением (10–15 раз).
    */
   acknowledge: function () {
+    // Метка для замера: разница с нативной («Notifying listeners for event
+    // alarmAction») покажет задержку от подтверждения до закрытия оверлея.
+    const ackId = this.currentAlert ? this.currentAlert.id : -1;
+    console.log('[Alerts] acknowledge id=' + ackId + ' at ' + Date.now());
+    // Тревога снята — отложенный резервный показ отменяем, иначе оверлей
+    // покажет её ещё раз через 4 с и покажется, что снятие «зависло».
+    this.cancelFallbacks(ackId);
     if (this.alarmLoopTimer) {
       clearInterval(this.alarmLoopTimer);
       this.alarmLoopTimer = null;

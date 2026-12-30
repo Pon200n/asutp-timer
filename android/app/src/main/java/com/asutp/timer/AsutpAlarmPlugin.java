@@ -69,6 +69,11 @@ public class AsutpAlarmPlugin extends Plugin {
     private static final String KEY_TIMES = "times";
     private static final String KEY_PAYLOADS = "payloads";
     private static final String KEY_LIVE = "live";
+    // Список операций смены — чтобы Live-Bar вёл себя сам, без JS.
+    // Нужен, потому что когда приложение в фоне, MIUI замораживает процесс
+    // вместе с WebView: JS-тикер встаёт, и Live-Bar перестаёт обновляться
+    // (проверено на устройстве 29.12).
+    private static final String KEY_LIVE_OPS = "live_ops";
     // Полный список id, которые нативная часть когда-либо поставила.
     // Нужен, чтобы снимать и те будильники, что уже выпали из карты
     // расписания: иначе они остаются в системе «сиротами» и звонят
@@ -440,18 +445,59 @@ public class AsutpAlarmPlugin extends Plugin {
         return restored;
     }
 
+    /**
+     * Операции смены для Live-Bar — список {label, startMs, endMs}.
+     * Отдаёт нативной части, чтобы она сама выбирала текущую операцию и
+     * двигала шкалу, когда приложение в фоне.
+     */
+    @PluginMethod
+    public void setLiveBarOps(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            JSArray arr = call.getArray("ops");
+            prefs(ctx).edit()
+                    .putString(KEY_LIVE_OPS, arr == null ? "[]" : arr.toString())
+                    .apply();
+            call.resolve();
+        } catch (Exception e) {
+            Log.e(TAG, "setLiveBarOps: " + e.getMessage());
+            call.reject("Ошибка: " + e.getMessage());
+        }
+    }
+
+    /** Операции смены, сохранённые для Live-Bar. */
+    static JSONArray savedLiveOps(Context ctx) {
+        try {
+            String raw = prefs(ctx).getString(KEY_LIVE_OPS, "[]");
+            if (raw == null || raw.isEmpty()) return null;
+            return new JSONArray(raw);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Состояние Live-Bar, сохранённое при последнем обновлении из JS. */
+    static JSObject savedLive(Context ctx) {
+        try {
+            String raw = prefs(ctx).getString(KEY_LIVE, "");
+            if (raw == null || raw.isEmpty()) return null;
+            return new JSObject(raw);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** Поднять Live-Bar после перезагрузки (состояние сохранено при последнем обновлении). */
     static void restoreLiveBar(Context ctx) {
         try {
-            SharedPreferences sp = prefs(ctx);
-            String raw = sp.getString(KEY_LIVE, "");
-            if (raw == null || raw.isEmpty()) return;
-            JSObject live = new JSObject(raw);
+            JSObject live = savedLive(ctx);
+            if (live == null) return;
             Intent i = new Intent(ctx, AsutpLiveService.class);
             i.setAction(AsutpLiveService.ACTION_UPDATE);
             i.putExtra(AsutpLiveService.EXTRA_TITLE, live.optString("title", ""));
             i.putExtra(AsutpLiveService.EXTRA_BODY, live.optString("body", ""));
             i.putExtra(AsutpLiveService.EXTRA_END, live.optLong("endMs", 0L));
+            i.putExtra(AsutpLiveService.EXTRA_START, live.optLong("startMs", 0L));
             i.putExtra(AsutpLiveService.EXTRA_PROGRESS, live.optInt("progress", 0));
             i.putExtra(AsutpLiveService.EXTRA_TOTAL, live.optInt("total", 100));
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -634,6 +680,11 @@ public class AsutpAlarmPlugin extends Plugin {
             i.putExtra(AsutpLiveService.EXTRA_BODY, call.getString("body", ""));
             long endMs = call.getLong("endMs", 0L);
             i.putExtra(AsutpLiveService.EXTRA_END, endMs);
+            // Начало операции: по нему сервис сам пересчитывает шкалу, когда
+            // приложение в фоне и JS-тикер (а с ним и обновление Live-Bar)
+            // заморожен MIUI.
+            long startMs = call.getLong("startMs", 0L);
+            i.putExtra(AsutpLiveService.EXTRA_START, startMs);
             i.putExtra(AsutpLiveService.EXTRA_PROGRESS, call.getInt("progress", 0));
             i.putExtra(AsutpLiveService.EXTRA_TOTAL, call.getInt("total", 100));
 
@@ -650,6 +701,7 @@ public class AsutpAlarmPlugin extends Plugin {
                 live.put("title", call.getString("title", ""));
                 live.put("body", call.getString("body", ""));
                 live.put("endMs", call.getLong("endMs", 0L));
+                live.put("startMs", call.getLong("startMs", 0L));
                 live.put("progress", call.getInt("progress", 0));
                 live.put("total", call.getInt("total", 100));
                 prefs(ctx)

@@ -44,7 +44,30 @@ App.Shift = {
     this.events = App.Scheduler.calculate(App.State.chain, startMs, Date.now());
     App.UI.renderSchedule(this.events, startMs);
     App.UI.renderChain(App.State.chain, this.events, Date.now());
+    this.sendLiveBarOps();
     this.rescheduleAlerts(force);
+  },
+
+  /**
+   * Операции смены — нативной части.
+   *
+   * Нужны, чтобы Live-Bar вёл себя сам: когда приложение в фоне, MIUI
+   * замораживает процесс вместе с WebView, JS-тикер встаёт, и без списка
+   * операций нативная часть продолжала бы считать отсчёт от прежней
+   * операции (счётчик уезжал в минус) и переставала бы обновляться.
+   */
+  sendLiveBarOps: function () {
+    if (!App.Native || !App.Native.available || !this.events || !this.events.length) return;
+    const ops = [];
+    for (let i = 0; i < this.events.length; i++) {
+      const e = this.events[i];
+      ops.push({ label: e.label, startMs: e.startMs, endMs: e.endMs });
+    }
+    try {
+      App.Native.setLiveBarOps(ops);
+    } catch (e) {
+      console.warn('[Shift] setLiveBarOps:', e);
+    }
   },
 
   // Системные будильники: ОС будит телефон в нужную секунду, даже если
@@ -149,6 +172,9 @@ App.Shift = {
     let title = 'СМЕНА АКТИВНА';
     let body = '';
     let endMs = 0, progress = 0, total = 100;
+    // Начало операции — нативной части нужно, чтобы пересчитывать шкалу
+    // самой, когда приложение в фоне (JS-тикер там замораживается).
+    let startMs = 0;
 
     const shiftStart = App.State.shiftStartMs;
     if (shiftStart && nowMs < shiftStart) {
@@ -161,6 +187,7 @@ App.Shift = {
         body = ev.label;
         if (ev.endMs > ev.startMs) {
           endMs = ev.endMs;
+          startMs = ev.startMs;
           total = ev.endMs - ev.startMs;
           progress = Math.round(Math.max(0, Math.min(total, nowMs - ev.startMs)) * 100 / total);
         }
@@ -169,7 +196,7 @@ App.Shift = {
         body = 'Все операции выполнены';
       }
     }
-    App.Native.updateLiveBar(title, body, endMs, progress, 100);
+    App.Native.updateLiveBar(title, body, endMs, progress, 100, startMs);
   },
 
   // Текущая операция: первая ещё не отработавшая

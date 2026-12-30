@@ -412,6 +412,17 @@ App.Native = {
     }).catch(function () {});
   },
 
+  /**
+   * Операции смены для Live-Bar: [{label, startMs, endMs}].
+   * Нативная часть по ним сама выбирает текущую операцию и двигает шкалу,
+   * когда приложение в фоне (там JS-тикер заморожен MIUI).
+   */
+  setLiveBarOps: function (ops) {
+    if (!this.alarmAvailable) return Promise.resolve(null);
+    return this.alarm.setLiveBarOps({ ops: ops || [] })
+      .catch(function (e) { console.warn('[Native] setLiveBarOps:', e); return null; });
+  },
+
   // ---------- BLUETOOTH-ПУЛЬТ ----------
   // Пульт (Arduino + HM-10) — кнопка «снять тревогу». Связь держит
   // нативный foreground-сервис, настройки (MAC, включён ли) — в нём же.
@@ -458,14 +469,17 @@ App.Native = {
   // поэтому обновляем не чаще раза в 5 секунд — и только при смене операции
   // обновление не нужно вовсе.
 
-  updateLiveBar: function (title, body, endMs, progress, total) {
+  updateLiveBar: function (title, body, endMs, progress, total, startMs) {
     if (this.alarmAvailable) {
       return this.alarm.updateLiveBar({
         title: title,
         body: body,
         endMs: endMs || 0,
         progress: progress || 0,
-        total: total || 100
+        total: total || 100,
+        // Начало операции: нативная часть сама пересчитывает по нему шкалу,
+        // когда приложение в фоне и JS заморожен (MIUI).
+        startMs: startMs || 0
       }).catch(function (e) { console.warn('[Native] updateLiveBar:', e); });
     }
     // запасной путь: обычный плагин ForegroundService
