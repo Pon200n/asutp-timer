@@ -1,79 +1,67 @@
 /*
- * Пульт тревоги ASUTP Timer — Arduino Nano + HM-10 (BLE).
+ * Пульт тревоги ASUTP Timer — Arduino Uno/Nano + HM-10 (BLE).
  *
- * Протокол — строки с '\n' в конце:
- *   пульт → телефон : "ACK"   — нажата кнопка: снять тревогу
- *   телефон → пульт : "ALARM" — тревога загорелась: красный мигает + вибрация
- *   телефон → пульт : "OK"    — тревога снята: зелёный, вибрация прекращается
+ * Протокол (UTF-8, разделитель '\n', 9600 бод):
+ *   пульт -> телефон : "ACK\n"   — нажата кнопка снятия тревоги
+ *   телефон -> пульт : "ALARM\n" — активна тревога (мигание D13 350/350 мс)
+ *   телефон -> пульт : "OK\n"    — тревога снята (вспышка D13 400 мс, затем стоп)
  *
  * Пины:
- *   D2  — кнопка (второй вывод на землю, INPUT_PULLUP)
- *   D13 — встроенный светодиод: короткая вспышка на любое событие,
- *         чтобы было видно подтверждение даже без дополнительных светодиодов
- *   D4  — красный светодиод (не обязателен)
- *   D5  — зелёный светодиод (не обязателен)
- *   D3  — вибромодуль (не обязателен)
+ *   D2  — кнопка на GND (INPUT_PULLUP)
+ *   D13 — встроенный светодиод: отклик нажатия (60 мс), тревога (350/350 мс),
+ *         подтверждение OK (400 мс).
  *
- * Схема подключения HM-10 (3.3 В!):
- *   HM-10 VCC → 5V (VIN Arduino)      HM-10 GND → GND Arduino
- *   HM-10 TXD → RX0 (D0) Arduino      Arduino TX1 (D1) → [1 кОм / 2 кОм] → HM-10 RXD
- *   Делитель обязателен: RX модуля 3.3 В, а TX Arduino — 5 В.
- *
- * Прошивка:
- *   arduino-cli compile --fqbn arduino:avr:1.8.8 --port COM5 ble_btn.ino
- *   arduino-cli upload  --fqbn arduino:avr:1.8.8 --port COM5 ble_btn.ino
+ * Прошивка (Uno на COM6, на время upload сдёрнуть провод с RX0/D0):
+ *   arduino-cli compile --fqbn arduino:avr:uno C:\tools\arduino\ble_btn
+ *   arduino-cli upload -p COM6 --fqbn arduino:avr:uno C:\tools\arduino\ble_btn
  */
 const uint8_t PIN_BTN = 2;
-const uint8_t PIN_LED = 13;   // встроенный светодиод Nano
-const uint8_t PIN_RED = 4;    // красный (не обязателен)
-const uint8_t PIN_GRN = 5;    // зелёный (не обязателен)
-const uint8_t PIN_VIB = 3;    // вибромодуль (не обязателен)
+const uint8_t PIN_LED = 13;
+
+const unsigned long BLINK_MS = 350;
+const unsigned long BTN_FLASH_MS = 60;
+const unsigned long OK_FLASH_MS = 400;
 
 bool lastBtn = HIGH;
 unsigned long lastBtnMs = 0;
 unsigned long lastBlinkMs = 0;
-unsigned long vibUntilMs = 0;
-unsigned long greenUntilMs = 0;
+unsigned long pulseUntilMs = 0;
 bool blinkOn = false;
+bool pulsing = false;
 bool alarmOn = false;
 String rxBuf;
 
 void setup() {
   pinMode(PIN_BTN, INPUT_PULLUP);
   pinMode(PIN_LED, OUTPUT);
-  pinMode(PIN_RED, OUTPUT);
-  pinMode(PIN_GRN, OUTPUT);
-  pinMode(PIN_VIB, OUTPUT);
-  Serial.begin(9600);          // UART к HM-10
+  digitalWrite(PIN_LED, LOW);
+  Serial.begin(9600);
 }
 
 void loop() {
-  // ---- Кнопка → телефон ----
+  unsigned long now = millis();
+
   bool btn = digitalRead(PIN_BTN);
-  if (btn == LOW && lastBtn == HIGH && (millis() - lastBtnMs > 200)) {
-    lastBtnMs = millis();
-    Serial.print("ACK\n");     // телефон снимет тревогу
-    blinkBuiltIn();
+  if (btn == LOW && lastBtn == HIGH && (now - lastBtnMs > 200)) {
+    lastBtnMs = now;
+    Serial.print("ACK\n");
+    pulsing = true;
+    pulseUntilMs = now + BTN_FLASH_MS;
   }
   lastBtn = btn;
 
-  // ---- Телефон → пульт ----
   while (Serial.available()) {
     char c = (char)Serial.read();
     if (c == '\n' || c == '\r') {
       if (rxBuf == "ALARM") {
         alarmOn = true;
-        digitalWrite(PIN_GRN, LOW);
-        greenUntilMs = 0;
-        vibUntilMs = millis() + 1500;   // короткая вибрация: «тревога»
-        blinkBuiltIn();
+        blinkOn = true;
+        lastBlinkMs = now;
       } else if (rxBuf == "OK") {
         alarmOn = false;
-        digitalWrite(PIN_RED, LOW);
-        digitalWrite(PIN_GRN, HIGH);
-        greenUntilMs = millis() + 5000; // зелёный горит 5 с и гаснет
-        vibUntilMs = 0;
-        blinkBuiltIn();
+        blinkOn = false;
+        pulsing = true;
+        pulseUntilMs = now + OK_FLASH_MS;
       }
       rxBuf = "";
     } else if (rxBuf.length() < 16) {
@@ -81,33 +69,19 @@ void loop() {
     }
   }
 
-  // ---- Красный мигает, пока тревога ----
-  if (alarmOn && (millis() - lastBlinkMs > 500)) {
-    lastBlinkMs = millis();
-    blinkOn = !blinkOn;
-    digitalWrite(PIN_RED, blinkOn ? HIGH : LOW);
+  if (pulsing && (long)(now - pulseUntilMs) >= 0) {
+    pulsing = false;
   }
 
-  // ---- Зелёный гаснет через 5 с ----
-  if (greenUntilMs != 0 && (long)(millis() - greenUntilMs) >= 0) {
-    greenUntilMs = 0;
-    digitalWrite(PIN_GRN, LOW);
-  }
-
-  // ---- Вибрация (неблокирующая) ----
-  if (vibUntilMs != 0) {
-    if ((long)(millis() - vibUntilMs) >= 0) {
-      vibUntilMs = 0;
-      digitalWrite(PIN_VIB, LOW);
-    } else {
-      digitalWrite(PIN_VIB, HIGH);
+  if (pulsing) {
+    digitalWrite(PIN_LED, HIGH);
+  } else if (alarmOn) {
+    if (now - lastBlinkMs >= BLINK_MS) {
+      lastBlinkMs = now;
+      blinkOn = !blinkOn;
     }
+    digitalWrite(PIN_LED, blinkOn ? HIGH : LOW);
+  } else {
+    digitalWrite(PIN_LED, LOW);
   }
-}
-
-// Короткая вспышка встроенного светодиода: команда принята.
-void blinkBuiltIn() {
-  digitalWrite(PIN_LED, HIGH);
-  delay(60);
-  digitalWrite(PIN_LED, LOW);
 }

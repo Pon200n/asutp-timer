@@ -441,6 +441,18 @@ App.Native = {
     return this.bt.test().catch(function () { return { sent: false }; });
   },
 
+  /**
+   * Найти Bluetooth-устройства рядом — чтобы выбрать пульт из списка.
+   * Сканирование идёт ~8 с, потом приходит список {address, name, rssi}.
+   */
+  btScan: function () {
+    if (!this.btAvailable) return Promise.resolve({ devices: [] });
+    return this.bt.scan().catch(function (e) {
+      console.warn('[Native] btScan:', e);
+      return { devices: [] };
+    });
+  },
+
   // ---------- LIVE-BAR (своя foreground-служба) ----------
   // Отсчёт ведёт система (setChronometerWhen + setChronometerCountDown),
   // поэтому обновляем не чаще раза в 5 секунд — и только при смене операции

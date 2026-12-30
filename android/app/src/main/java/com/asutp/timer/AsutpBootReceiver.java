@@ -38,6 +38,12 @@ public class AsutpBootReceiver extends BroadcastReceiver {
         if (!isBoot && !isPackageReplaced) return;
 
         try {
+            // Связь с Bluetooth-пультом: сервис надо поднять и после
+            // перезагрузки, и после обновления приложения. В direct boot
+            // Bluetooth ещё недоступен — сервис сам переподключится, как
+            // только пользователь разблокирует телефон.
+            AsutpBtPlugin.startIfEnabled(ctx);
+
             // За загрузку восстанавливаем один раз: LOCKED_BOOT_COMPLETED
             // приходит до разблокировки, BOOT_COMPLETED и USER_UNLOCKED — после.
             // Повторное пересоздание будильников сдвинуло бы их в очереди

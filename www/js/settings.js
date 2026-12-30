@@ -66,8 +66,14 @@ App.Settings = {
     }
     App.Native.btConfig().then(function (cfg) {
       if (!cfg) { if (st) st.textContent = '—'; return; }
-      // Не затираем MAC, пока в него печатают.
-      if (mac && document.activeElement !== mac) mac.value = cfg.mac || '';
+      // Поле не затираем, если в него вводили: сверяем с тем, что грузили
+      // в прошлый раз. Иначе трёхсекундный опрос стирал бы введённый MAC.
+      const loaded = self._btMacLoaded || '';
+      if (mac && document.activeElement !== mac
+          && mac.value.trim().toUpperCase() === loaded) {
+        mac.value = cfg.mac || '';
+        self._btMacLoaded = cfg.mac || '';
+      }
       if (en) en.checked = !!cfg.enabled;
       if (!st) return;
       if (cfg.connected) {
@@ -81,8 +87,12 @@ App.Settings = {
         st.style.color = 'var(--muted)';
       }
       self.renderBleTimer && clearTimeout(self.renderBleTimer);
-      // Пока карточка на экране — обновляем статус раз в 3 с.
-      self.renderBleTimer = setTimeout(function () { self.renderBle(); }, 3000);
+      // Обновляем статус, пока карточка на экране. Когда её скрыли — опрос
+      // прекращается, чтобы не крутить его зря.
+      const card = document.getElementById('btCard');
+      if (card && card.offsetParent !== null) {
+        self.renderBleTimer = setTimeout(function () { self.renderBle(); }, 3000);
+      }
     });
   },
 
@@ -95,25 +105,77 @@ App.Settings = {
     const mac = macEl ? macEl.value.trim().toUpperCase() : '';
     const enabled = !!(enEl && enEl.checked);
     if (macEl) macEl.value = mac;
+    self._btMacLoaded = mac;
 
-    const apply = function () {
-      App.Native.btSetConfig(mac, enabled).then(function () {
-        if (App.Toast) App.Toast.show(enabled ? 'Пульт включён' : 'Пульт выключен');
+    // Сначала СОХРАНЯЕМ настройки — независимо от разрешения на Bluetooth.
+    // Раньше сохранение шло только после успешного запроса разрешения, и
+    // при любом сбое MAC терялся — приходилось вводить его заново.
+    App.Native.btSetConfig(mac, enabled).then(function () {
+      self.renderBle();
+      if (!enabled) {
+        if (App.Toast) App.Toast.show('Пульт выключен');
+        return;
+      }
+      // На Android 12+ Bluetooth — разрешение пользователя, без него сервис
+      // типа connectedDevice не запустится. Когда выдадут — плагин сам
+      // поднимет сервис.
+      App.Native.btRequestPermission().then(function (res) {
+        if (res && res.granted) {
+          if (App.Toast) App.Toast.show('Пульт включён');
+        } else {
+          if (App.Toast) App.Toast.show('Нужен доступ к Bluetooth');
+        }
         self.renderBle();
       });
-    };
-
-    if (!enabled) { apply(); return; }
-    // На Android 12+ Bluetooth — разрешение пользователя, без него сервис
-    // типа connectedDevice не запустится.
-    App.Native.btRequestPermission().then(function (res) {
-      if (res && res.granted) {
-        apply();
-      } else {
-        if (App.Toast) App.Toast.show('Нужен доступ к Bluetooth');
-        self.renderBle();
-      }
     });
+  },
+
+  /** Найти Bluetooth-устройства рядом и показать списком. */
+  scanBle: function () {
+    const self = this;
+    if (!App.Native || !App.Native.btAvailable) return;
+    const list = document.getElementById('btDeviceList');
+    if (list) list.innerHTML = '<div style="font-size:11px;color:var(--muted);">Ищем…</div>';
+    App.Native.btScan().then(function (res) {
+      const devices = (res && res.devices) || [];
+      self.renderBtDevices(devices);
+    });
+  },
+
+  /** Список найденных устройств: нажатие — выбрать пульт. */
+  renderBtDevices: function (devices) {
+    const self = this;
+    const list = document.getElementById('btDeviceList');
+    if (!list) return;
+    if (!devices || !devices.length) {
+      list.innerHTML = '<div style="font-size:11px;color:var(--muted);margin:4px 0 8px;">'
+        + 'Никого не нашли. Проверьте, что пульт включён и не занят '
+        + 'Serial Bluetooth Terminal.</div>';
+      return;
+    }
+    const rows = [];
+    for (let i = 0; i < devices.length; i++) {
+      const d = devices[i];
+      const name = d.name || 'Без имени';
+      rows.push('<div class="setting-row" data-bt-mac="' + d.address + '" '
+        + 'style="cursor:pointer;">'
+        + '<label>' + name + '<br><span style="font-size:11px;color:var(--muted);">'
+        + d.address + '</span></label>'
+        + '<div class="set-ctl"><span style="font-size:11px;color:var(--muted);">'
+        + d.rssi + ' дБм</span></div></div>');
+    }
+    list.innerHTML = rows.join('');
+    // Нажатие на строку — подставляем MAC в поле и сохраняем.
+    const rows2 = list.querySelectorAll('[data-bt-mac]');
+    for (let i = 0; i < rows2.length; i++) {
+      rows2[i].addEventListener('click', function () {
+        const macEl = document.getElementById('btMac');
+        const addr = this.getAttribute('data-bt-mac');
+        if (macEl) macEl.value = addr;
+        self.saveBle();
+        if (App.Toast) App.Toast.show('Выбрано: ' + addr);
+      });
+    }
   },
 
   /** Проверка связи: пульт должен мигнуть зелёным. */
@@ -285,6 +347,10 @@ App.Settings = {
     // Bluetooth-пульт
     if (t.id === 'btnBtTest') {
       this.testBle();
+      return;
+    }
+    if (t.id === 'btnBtScan') {
+      this.scanBle();
       return;
     }
     if (t.id === 'btnBtSave') {
@@ -555,6 +621,12 @@ App.Settings = {
     }
     if (t.id === 'btEnabled') {
       // Тумблер сразу применяется: включили пульт — сервис должен подняться.
+      this.saveBle();
+      return;
+    }
+    if (t.id === 'btMac') {
+      // Адрес сохраняем, как только из поля ушли — даже если кнопку
+      // «Сохранить» не нажали.
       this.saveBle();
       return;
     }

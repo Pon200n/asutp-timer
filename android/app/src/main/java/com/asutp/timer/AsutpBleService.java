@@ -84,6 +84,18 @@ public class AsutpBleService extends Service {
     private BluetoothGattCharacteristic chrRx;   // телефон → пульт
     private BluetoothGattCharacteristic chrTx;   // пульт → телефон (notify)
 
+    /**
+     * Идёт ли сейчас запись в пульт.
+     *
+     * В BluetoothGatt нельзя начать вторую запись, пока не закончилась первая:
+     * вторая молча возвращает false. Поэтому пока запись идёт, следующий текст
+     * откладывается в pendingWrite и уходит по завершении.
+     */
+    private boolean writeInFlight = false;
+
+    /** Что отправить в пульт, когда текущая запись доедет. */
+    private String pendingWrite = null;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private String mac = "";
     private boolean stopping = false;
@@ -162,6 +174,10 @@ public class AsutpBleService extends Service {
 
     private void connect() {
         if (stopping) return;
+        // Адрес перечитываем каждый раз: пользователь мог сменить пульт в
+        // настройках, а сервис работает уже давно.
+        String saved = AsutpBtPlugin.savedMac(this);
+        if (saved != null && !saved.isEmpty()) mac = saved;
         if (mac == null || mac.isEmpty()) {
             lastError = "не задан MAC-адрес";
             updateNotification();
@@ -210,6 +226,11 @@ public class AsutpBleService extends Service {
                 connected = false;
                 chrRx = null;
                 chrTx = null;
+                // Связь оборвалась — запись могла не завершиться и колбэк
+                // не придти. Сбрасываем флаг, иначе пульт больше не получит
+                // ни ALARM, ни OK (кнопка при этом работает — это notify).
+                writeInFlight = false;
+                pendingWrite = null;
                 lastError = (status == BluetoothGatt.GATT_SUCCESS)
                         ? "связь потеряна" : "ошибка связи: " + status;
                 updateNotification();
@@ -253,6 +274,38 @@ public class AsutpBleService extends Service {
             }
             lastError = "не найден сервис Nordic UART";
             Log.e(TAG, "не найден сервис Nordic UART (FFE0/6E400001)");
+        }
+
+        @Override
+        public void onDescriptorWrite(BluetoothGatt g,
+                                      BluetoothGattDescriptor descriptor,
+                                      int status) {
+            // Запись CCCD (включение notify) закончилась — только теперь можно
+            // писать в характеристику: параллельные операции GATT не проходят.
+            sendCurrentState();
+        }
+
+        // Без @Override намеренно: в SDK 33+ эти двухаргументные перегрузки
+        // удалены из BluetoothGattCallback, но на Android 11/12 фреймворк
+        // вызывает именно их (поиск метода идёт по сигнатуре). Без них на
+        // старых версиях не сработает ни включение notify, ни очередь записи.
+        public void onDescriptorWrite(BluetoothGatt g,
+                                      BluetoothGattDescriptor descriptor) {
+            sendCurrentState();
+        }
+
+        @Override
+        public void onCharacteristicWrite(BluetoothGatt g,
+                                          BluetoothGattCharacteristic characteristic,
+                                          int status) {
+            flushPending();
+        }
+
+        // Без @Override — см. комментарий у onDescriptorWrite: в SDK 33+
+        // двухаргументной перегрузки нет, но Android 11/12 вызывает её.
+        public void onCharacteristicWrite(BluetoothGatt g,
+                                          BluetoothGattCharacteristic characteristic) {
+            flushPending();
         }
 
         @Override
@@ -320,28 +373,73 @@ public class AsutpBleService extends Service {
 
     /** Написать в пульт. */
     private void send(String text) {
+        if (text == null || text.isEmpty()) return;
         BluetoothGatt g = gatt;
         BluetoothGattCharacteristic ch = chrRx;
+        // Связи нет — отправим при подключении (см. sendCurrentState).
         if (g == null || ch == null) return;
+        // Запись уже идёт — вторая параллельно не пройдёт, откладываем.
+        if (writeInFlight) {
+            pendingWrite = text;
+            return;
+        }
         try {
             byte[] data = text.getBytes(UTF8);
+            boolean ok;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                g.writeCharacteristic(ch, data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                int status = g.writeCharacteristic(ch, data,
+                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                ok = (status == android.bluetooth.BluetoothStatusCodes.SUCCESS);
             } else {
                 ch.setValue(data);
-                g.writeCharacteristic(ch);
+                ok = g.writeCharacteristic(ch);
+            }
+            if (ok) {
+                writeInFlight = true;
+            } else {
+                // GATT отказал — путь не должен остаться заблокированным.
+                writeInFlight = false;
+                Log.e(TAG, "запись в пульт отклонена");
             }
         } catch (Exception e) {
+            writeInFlight = false;
             Log.e(TAG, "send: " + e.getMessage());
         }
+    }
+
+    /**
+     * Состояние тревоги — по нему пульт понимает, мигать ему или нет.
+     *
+     * Берём из active_id (device-protected хранилище): он живёт и при перезапуске
+     * процесса, в отличие от флага в оперативной памяти сервиса.
+     */
+    private void sendCurrentState() {
+        int activeId = AsutpAlarmPlugin.activeAlarmId(this);
+        // ALARM — тревога идёт, пульт мигает. OK — тревоги нет: пульт гасит своё
+        // состояние (и даёт вспышку 400 мс — «связь поднялась, тревоги нет»).
+        send(activeId > 0 ? "ALARM\n" : "OK\n");
+    }
+
+    /** Отправить отложенное, когда запись освободилась. */
+    private void flushPending() {
+        writeInFlight = false;
+        if (pendingWrite == null) return;
+        String next = pendingWrite;
+        pendingWrite = null;
+        send(next);
     }
 
     private void scheduleRetry() {
         if (stopping) return;
         handler.removeCallbacks(retryRunnable);
         handler.postDelayed(retryRunnable, retryDelayMs);
-        // Пауза растёт: 5 с → 10 с → 20 с … но не дольше минуты.
-        retryDelayMs = Math.min(retryDelayMs * 2, 60000);
+        // Пауза растёт: 5 с → 10 с → 15 с … и дальше не больше 15 с.
+        //
+        // Потолок в 15 с, а не в минуту: пока пульта нет, ждать минуту
+        // неудобно — включили пульт, а он подхватился бы только через
+        // минуту. Радио телефона всё равно не спит (сервис foreground),
+        // так что экономить на попытках подключения нечего.
+        retryDelayMs = Math.min(retryDelayMs * 2, 15000);
     }
 
     private void closeGatt() {

@@ -1,11 +1,19 @@
 package com.asutp.timer;
 
 import android.Manifest;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -13,6 +21,11 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * Мост в JS для Bluetooth-пульта.
@@ -40,6 +53,39 @@ public class AsutpBtPlugin extends Plugin {
 
     static final String KEY_MAC = "ble_mac";
     static final String KEY_ENABLED = "ble_enabled";
+
+    /** Текущий скан BLE — его надо остановить, если плагин уберут раньше времени. */
+    private ScanCallback scanCallback = null;
+
+    @Override
+    public void load() {
+        super.load();
+        // Пульт подключается сам. Раньше сервис стартовал только из setConfig
+        // — то есть после переустановки приложения или перезагрузки телефона
+        // пульт оставался мёртвым, пока пользователь не зайдёт в настройки и
+        // не дёрнет тумблер. Приложение открыли — пульт на связи.
+        applyEnabled();
+    }
+
+    /**
+     * Поднять сервис пульта, если он включён в настройках.
+     * Зовут при старте приложения и после перезагрузки телефона.
+     */
+    static void startIfEnabled(Context ctx) {
+        try {
+            if (!isEnabled(ctx)) return;
+            Intent i = new Intent(ctx, AsutpBleService.class);
+            i.setAction(AsutpBleService.ACTION_START);
+            i.putExtra(AsutpBleService.EXTRA_MAC, savedMac(ctx));
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(i);
+            } else {
+                ctx.startService(i);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "startIfEnabled: " + e.getMessage());
+        }
+    }
 
     /** MAC-адрес пульта из настроек (пустая строка — не задан). */
     static String savedMac(Context ctx) {
@@ -72,6 +118,106 @@ public class AsutpBtPlugin extends Plugin {
     @PluginMethod
     public void status(PluginCall call) {
         call.resolve(configJson());
+    }
+
+    /**
+     * Найти Bluetooth-устройства рядом — чтобы выбрать пульт из списка, а не
+     * вводить MAC руками. Сканируем 8 секунд и отдаём, что нашли.
+     */
+    @PluginMethod
+    public void scan(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            if (!AsutpBleService.hasBluetoothPermission(ctx)) {
+                call.reject("Нет доступа к Bluetooth");
+                return;
+            }
+            BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+            if (adapter == null || !adapter.isEnabled()) {
+                call.reject("Bluetooth выключен");
+                return;
+            }
+            BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
+            if (scanner == null) {
+                call.reject("Bluetooth не поддерживается или выключен");
+                return;
+            }
+            final List<ScanResult> found = new ArrayList<ScanResult>();
+            ScanCallback cb = new ScanCallback() {
+                @Override
+                public void onScanResult(int callbackType, ScanResult result) {
+                    found.add(result);
+                }
+
+                @Override
+                public void onBatchScanResults(List<ScanResult> batch) {
+                    found.addAll(batch);
+                }
+            };
+            ScanSettings settings = new ScanSettings.Builder()
+                    .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                    .build();
+            scanner.startScan(null, settings, cb);
+            scanCallback = cb;
+
+            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        scanner.stopScan(scanCallback);
+                    } catch (Exception e) {
+                        Log.w(TAG, "stopScan: " + e.getMessage());
+                    }
+                    scanCallback = null;
+                    call.resolve(devicesJson(found));
+                }
+            }, 8000);
+        } catch (Exception e) {
+            Log.e(TAG, "scan: " + e.getMessage());
+            call.reject("Ошибка сканирования: " + e.getMessage());
+        }
+    }
+
+    /** Список найденных устройств: адрес, имя, уровень сигнала. */
+    private JSObject devicesJson(List<ScanResult> found) {
+        JSArray arr = new JSArray();
+        Set<String> seen = new HashSet<String>();
+        for (ScanResult r : found) {
+            String addr = r.getDevice() == null ? null : r.getDevice().getAddress();
+            if (addr == null || !seen.add(addr)) continue;
+            JSObject o = new JSObject();
+            o.put("address", addr);
+            String name = null;
+            try {
+                name = r.getDevice().getName();
+            } catch (Exception e) {
+                // без BLUETOOTH_CONNECT имя не достать — не страшно
+            }
+            if (name == null && r.getScanRecord() != null) {
+                name = r.getScanRecord().getDeviceName();
+            }
+            o.put("name", name == null ? "" : name);
+            o.put("rssi", r.getRssi());
+            arr.put(o);
+        }
+        JSObject res = new JSObject();
+        res.put("devices", arr);
+        return res;
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        try {
+            if (scanCallback != null) {
+                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                BluetoothLeScanner scanner = adapter == null ? null : adapter.getBluetoothLeScanner();
+                if (scanner != null) scanner.stopScan(scanCallback);
+                scanCallback = null;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "handleOnDestroy: " + e.getMessage());
+        }
+        super.handleOnDestroy();
     }
 
     /**
