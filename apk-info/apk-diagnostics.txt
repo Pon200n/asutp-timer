@@ -1,14 +1,11 @@
 ### Сборка
-номер:    #100 (номер коммита в истории)
-прогон CI: 79
-коммит:   8541c4700f18a5d6b864927748ffdd1cc9743ffe
-собрано:  2026-12-30T16:52:09Z
+номер:    #101 (номер коммита в истории)
+прогон CI: 80
+коммит:   dc900ef2c514ddcb50fddc8c43faafea8c8bfa9c
+собрано:  2027-01-02T08:18:14Z
 релиз:    https://github.com/Pon200n/asutp-timer/releases/tag/latest
 
 ### Хвост лога сборки gradle
-> Task :capacitor-community-text-to-speech:extractDebugAnnotations
-> Task :capacitor-community-text-to-speech:extractDeepLinksForAarDebug
-> Task :capacitor-community-text-to-speech:mergeDebugGeneratedProguardFiles
 > Task :capacitor-community-text-to-speech:mergeDebugConsumerProguardFiles
 > Task :capacitor-community-text-to-speech:prepareDebugArtProfile
 > Task :capacitor-community-text-to-speech:prepareLintJarForPublish
@@ -19,6 +16,9 @@
 > Task :capacitor-community-text-to-speech:assembleDebug
 > Task :capacitor-cordova-android-plugins:stripDebugDebugSymbols NO-SOURCE
 > Task :capacitor-cordova-android-plugins:copyDebugJniLibsProjectAndLocalJars
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect
+> Task :app:assembleDebug
 > Task :capacitor-cordova-android-plugins:extractDebugAnnotations
 > Task :capacitor-cordova-android-plugins:extractDeepLinksForAarDebug
 > Task :capacitor-cordova-android-plugins:mergeDebugGeneratedProguardFiles
@@ -40,10 +40,10 @@
 > Task :capacitor-local-notifications:prepareLintJarForPublish
 > Task :capacitor-local-notifications:mergeDebugJavaResource
 > Task :capawesome-team-capacitor-android-foreground-service:checkDebugAarMetadata
-> Task :capawesome-team-capacitor-android-foreground-service:stripDebugDebugSymbols NO-SOURCE
 > Task :capacitor-local-notifications:syncDebugLibJars
 > Task :capacitor-local-notifications:bundleDebugAar
 > Task :capacitor-local-notifications:assembleDebug
+> Task :capawesome-team-capacitor-android-foreground-service:stripDebugDebugSymbols NO-SOURCE
 > Task :capawesome-team-capacitor-android-foreground-service:copyDebugJniLibsProjectAndLocalJars
 > Task :capawesome-team-capacitor-android-foreground-service:extractDebugAnnotations
 > Task :capawesome-team-capacitor-android-foreground-service:extractDeepLinksForAarDebug
@@ -64,13 +64,13 @@ You can use '--warning-mode all' to show the individual deprecation warnings and
 
 For more on this, please refer to https://docs.gradle.org/8.14.3/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
 
-BUILD SUCCESSFUL in 1m 56s
+BUILD SUCCESSFUL in 1m 52s
 185 actionable tasks: 185 executed
 
 ### Файл
--rw-r--r-- 1 runner runner 4663487 Dec 30 16:54 android/app/build/outputs/apk/debug/app-debug.apk
-sha256: 51644e03e5d351db8cb8a63a918d93649d63ab364164ea52b89eb257fe652710
-байт:   4663487
+-rw-r--r-- 1 runner runner 4663515 Jan  2 08:20 android/app/build/outputs/apk/debug/app-debug.apk
+sha256: d972ec6512bed050d517fbaa4ac67dfb9ab1f67e440d48bdcf0a79b5d30f9bf9
+байт:   4663515
 
 ### Целостность архива
     testing: org/apache/cordova/allowlist/index.html   OK
@@ -84,7 +84,7 @@ V2 Signer: certificate SHA-1 digest: 77337d2470865a3a250e0a99a6135fe5085dfd8b
 V2 Signer: certificate MD5 digest: 9153d739d06683a903317dc8545c8109
 
 ### badging (пакет, версии, разрешения)
-package: name='com.asutp.timer' versionCode='66' versionName='1.0.100' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
+package: name='com.asutp.timer' versionCode='66' versionName='1.0.101' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
 sdkVersion:'24'
 targetSdkVersion:'36'
 uses-permission: name='android.permission.INTERNET'
@@ -149,20 +149,20 @@ application-label-es:'ASUTP Timer'
 
 ### Где лежит debug.keystore (нужно для кэша ключей)
 total 12
-drwxr-xr-x  2 runner runner 4096 Dec 30 16:52 .
-drwxr-x--- 16 runner runner 4096 Dec 30 16:53 ..
--rw-r--r--  1 runner runner  127 Dec 30 16:52 analytics.settings
+drwxr-xr-x  2 runner runner 4096 Jan  2 08:18 .
+drwxr-x--- 16 runner runner 4096 Jan  2 08:19 ..
+-rw-r--r--  1 runner runner  127 Jan  2 08:18 analytics.settings
 
 
 ### Ошибки сборки gradle (если есть)
 
 ### Итоговый (merged) AndroidManifest.xml
-# android/app/build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml
+# android/app/build/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.asutp.timer"
     android:versionCode="66"
-    android:versionName="1.0.100" >
+    android:versionName="1.0.101" >
 
     <uses-sdk
         android:minSdkVersion="24"
