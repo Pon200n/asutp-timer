@@ -1,6 +1,6 @@
-APK: android/app/build/outputs/apk/debug/app-debug.apk (4663487 Б)
-релиз id=453925728 tag=latest ассетов=16
-релиз назван: Build Android APK #100
+APK: android/app/build/outputs/apk/debug/app-debug.apk (4663515 Б)
+релиз id=453925728 tag=latest ассетов=17
+релиз назван: Build Android APK #101
 прежний ассет удалён: 204
 опубликован asutp-timer-debug.apk → https://github.com/Pon200n/asutp-timer/releases/download/latest/asutp-timer-debug.apk
-опубликован asutp-timer-build-100.apk → https://github.com/Pon200n/asutp-timer/releases/download/latest/asutp-timer-build-100.apk
+опубликован asutp-timer-build-101.apk → https://github.com/Pon200n/asutp-timer/releases/download/latest/asutp-timer-build-101.apk
